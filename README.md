@@ -105,3 +105,17 @@ license. Preserve the copyright and license when reusing it. Run `cargo test
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Command line for scripts and local AI
+
+Use `trayclick.exe --status --json --silent` to check whether a copy is
+running in the current Windows session. It does not open the app or start
+clicking; `running` does not indicate whether clicking is active.
+Use `--version --json --silent` for the version. Run `--help` for the full
+command list. For a cleanup preview only, use
+`trayclick.exe --clean --dry-run --json --silent` while TrayClick is closed.
+
+Output can be captured from a pipe or redirected to a file. Exit code 2 means
+the command was invalid; code 1 on a status check means Windows could not
+report whether the app is open. Use one command at a time. `--dry-run` is
+only accepted with `--clean` or `--uninstall`; it never starts input.

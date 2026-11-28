@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Check whether TrayClick is open without starting it, and capture replies in scripts.
+- Reject conflicting commands so a preview cannot accidentally start clicking or remove settings.
+
 ## 1.0.2 — 2026-11-03
 
 - Stop input actions at the run deadline and preserve required button/key releases when actions are interrupted.
