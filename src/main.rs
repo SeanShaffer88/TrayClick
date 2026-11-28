@@ -1779,10 +1779,7 @@ mod win {
                 _ => return false,
             }
         }
-        if fs_pause && fullscreen {
-            return false;
-        }
-        true
+        !(fs_pause && fullscreen)
     }
 
     fn clicker_thread() {
