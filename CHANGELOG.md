@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3 - 2026-11-28
 
 - Check whether TrayClick is open without starting it, and capture replies in scripts.
 - Reject conflicting commands so a preview cannot accidentally start clicking or remove settings.
