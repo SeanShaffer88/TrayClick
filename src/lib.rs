@@ -934,6 +934,7 @@ pub enum CliCommand {
     Profile(String),
     Help,
     Version,
+    Status,
     Clean { dry_run: bool },
     Uninstall { dry_run: bool },
 }
@@ -989,6 +990,7 @@ pub fn parse_cli_full(args: &[String]) -> (Option<CliCommand>, CliOptions) {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--status" => return (Some(CliCommand::Status), opts),
             "--start" => return (Some(CliCommand::Start), opts),
             "--stop" => return (Some(CliCommand::Stop), opts),
             "--toggle" => return (Some(CliCommand::Toggle), opts),
@@ -1006,6 +1008,45 @@ pub fn parse_cli_full(args: &[String]) -> (Option<CliCommand>, CliOptions) {
         i += 1;
     }
     (None, opts)
+}
+
+/// Reject ambiguous launches before the process can start, forward or clean anything.
+pub fn validate_cli(args: &[String]) -> Result<(), &'static str> {
+    if args.is_empty() {
+        return Ok(());
+    }
+    let mut command = None;
+    let mut dry_run = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--dry-run" => dry_run = true,
+            "--silent" | "--json" => {}
+            "--start" | "--stop" | "--toggle" | "--status" | "--profile" | "--help"
+            | "--version" | "--clean" | "--uninstall" => {
+                if command.replace(arg.as_str()).is_some() {
+                    return Err("Choose exactly one command.");
+                }
+                if arg == "--profile"
+                    && !iter.next().is_some_and(|name| {
+                        !name.starts_with("--")
+                            && is_valid_slot_name(name)
+                            && !name.trim().is_empty()
+                    })
+                {
+                    return Err("--profile requires a valid profile name.");
+                }
+            }
+            _ => return Err("Unknown command or modifier. Run --help for usage."),
+        }
+    }
+    if command.is_none() {
+        return Err("Choose a command. Run --help for usage.");
+    }
+    if dry_run && !matches!(command, Some("--clean" | "--uninstall")) {
+        return Err("--dry-run is only allowed with --clean or --uninstall.");
+    }
+    Ok(())
 }
 
 /// Parse command-line arguments into a control [`CliCommand`] for
@@ -1042,6 +1083,7 @@ running, --start/--toggle launch the app already clicking):
 Maintenance commands (act locally and exit):
   --help             Show this text
   --version          Show the version
+  --status           Check if TrayClick is running without starting it
   --clean            Delete the settings files (both locations),
                      the data folder, and the Start with Windows
                      entry

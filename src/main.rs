@@ -113,7 +113,7 @@ mod win {
         is_valid_pixel_tol, is_valid_press_ms, is_valid_ramp_seconds, is_valid_repeat_key,
         is_valid_scroll_amount, jittered_interval_ms, key_name, next_click_deadline,
         other_monitor_centre, parse_cli_full, parse_latest_release, perform_press,
-        ramped_interval_ms, rect_is_fullscreen, region_changed, sanitize_slot_name,
+        ramped_interval_ms, rect_is_fullscreen, region_changed, sanitize_slot_name, validate_cli,
         wait_for_action, ActionClock, ActionInput, ActionRun, CliCommand, CliOptions, ClickAction,
         ClickButton, ClickMode, Config, ConfigChoice, Engine, InputOwner, KeyPressDetector,
         KeyReleaseDetector, PressBatch, TargetMode, DEFAULT_PIXEL_TOL, LATEST_RELEASE_URL,
@@ -122,8 +122,8 @@ mod win {
 
     use windows::core::{w, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HWND, LPARAM,
-        LRESULT, POINT, RECT, WPARAM,
+        CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
+        ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
     use windows::Win32::Graphics::Gdi::{
@@ -139,7 +139,9 @@ mod win {
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_QUERY_STATUS_CODE,
     };
-    use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    use windows::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
+    };
     use windows::Win32::System::DataExchange::COPYDATASTRUCT;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Registry::{
@@ -147,8 +149,9 @@ mod win {
         HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, REG_VALUE_TYPE,
     };
     use windows::Win32::System::Threading::{
-        CreateMutexW, GetCurrentThread, OpenProcess, QueryFullProcessImageNameW, SetThreadPriority,
-        PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_BELOW_NORMAL,
+        CreateMutexW, GetCurrentThread, OpenMutexW, OpenProcess, QueryFullProcessImageNameW,
+        SetThreadPriority, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+        SYNCHRONIZATION_ACCESS_RIGHTS, THREAD_PRIORITY_BELOW_NORMAL,
     };
     use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
     use windows::Win32::UI::HiDpi::{
@@ -1776,10 +1779,7 @@ mod win {
                 _ => return false,
             }
         }
-        if fs_pause && fullscreen {
-            return false;
-        }
-        true
+        !(fs_pause && fullscreen)
     }
 
     fn clicker_thread() {
@@ -6043,16 +6043,69 @@ mod win {
         already
     }
 
+    /// Check whether a copy holds the mutex, without creating or claiming it.
+    fn run_status(opts: &CliOptions) -> i32 {
+        let name = wide(INSTANCE_MUTEX_NAME);
+        // Query presence only; SYNCHRONIZE is sufficient, no modification rights.
+        let running = match unsafe {
+            OpenMutexW(
+                SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0000),
+                false,
+                PCWSTR(name.as_ptr()),
+            )
+        } {
+            Ok(handle) => {
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
+                true
+            }
+            Err(err)
+                if err.code() == windows::core::HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) =>
+            {
+                false
+            }
+            Err(_) => {
+                cli_output(
+                    if opts.json {
+                        "{\"command\":\"status\",\"error\":\"status-unavailable\"}"
+                    } else {
+                        "Could not check TrayClick's status."
+                    },
+                    opts,
+                );
+                return 1;
+            }
+        };
+        let text = if opts.json {
+            format!("{{\"command\":\"status\",\"running\":{running}}}")
+        } else if running {
+            "TrayClick is running.".into()
+        } else {
+            "TrayClick is not running.".into()
+        };
+        cli_output(&text, opts);
+        0
+    }
+
     /// Print a maintenance command's output: to the parent console
     /// when there is one (the normal case for a command-line
     /// launch), else in a message box — unless `--silent` was
     /// given, which keeps everything on the console channel (and so
     /// shows nothing when there is no console).
     fn cli_output(text: &str, opts: &CliOptions) {
+        use std::io::Write;
+        // The GUI executable can inherit a pipe or file; attaching to the
+        // console first would bypass redirection (and local AI clients).
+        if unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|handle| !handle.is_invalid()) {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{text}");
+            let _ = out.flush();
+            return;
+        }
         unsafe {
             let _ = AttachConsole(ATTACH_PARENT_PROCESS);
         }
-        use std::io::Write;
         if let Ok(mut con) = std::fs::File::options().write(true).open("CONOUT$") {
             let _ = writeln!(con, "{text}");
             let _ = con.flush();
@@ -6226,17 +6279,36 @@ mod win {
         // (starting clicking for start/toggle); --stop does nothing.
         let args: Vec<String> = std::env::args().skip(1).collect();
         let (cli, cli_opts) = parse_cli_full(&args);
+        if let Err(error) = validate_cli(&args) {
+            if cli_opts.json {
+                cli_output(
+                    &format!("{{\"error\":\"{}\"}}", json_escape(error)),
+                    &cli_opts,
+                );
+            } else {
+                cli_output(error, &cli_opts);
+            }
+            std::process::exit(2);
+        }
         // Maintenance commands (0.10.0) act locally and exit, before
         // anything is forwarded and before any window is created.
         match &cli {
             Some(CliCommand::Help) => {
-                cli_output(USAGE, &cli_opts);
+                if cli_opts.json {
+                    cli_output(
+                        &format!("{{\"usage\":\"{}\"}}", json_escape(USAGE)),
+                        &cli_opts,
+                    );
+                } else {
+                    cli_output(USAGE, &cli_opts);
+                }
                 return;
             }
             Some(CliCommand::Version) => {
                 cli_output(&version_text(cli_opts.json), &cli_opts);
                 return;
             }
+            Some(CliCommand::Status) => std::process::exit(run_status(&cli_opts)),
             Some(CliCommand::Clean { dry_run }) => {
                 std::process::exit(run_cleanup(false, *dry_run, &cli_opts));
             }
@@ -6262,6 +6334,7 @@ mod win {
                 // above; they never reach this one.
                 CliCommand::Help
                 | CliCommand::Version
+                | CliCommand::Status
                 | CliCommand::Clean { .. }
                 | CliCommand::Uninstall { .. } => {}
             }
