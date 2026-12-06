@@ -10,7 +10,7 @@ A small Windows tray auto clicker. TrayClick sits in the notification area with 
 
 ## Download
 
-Every [release](https://github.com/SeanShaffer88/TrayClick/releases) provides two downloads, plus a `SHA256SUMS.txt` checksum file:
+The latest release is [v1.1.0](https://github.com/SeanShaffer88/TrayClick/releases/tag/v1.1.0) — see [CHANGELOG.md](CHANGELOG.md) for what's new in each version. Every [release](https://github.com/SeanShaffer88/TrayClick/releases) provides two downloads, plus a `SHA256SUMS.txt` checksum file:
 
 - **Installer** — `TrayClick-v<version>-x64-Setup.exe`: per-user install (no admin), Start menu shortcut, uninstaller in Windows Settings. Your settings survive uninstall; they're in a `data` folder next to the exe, which the installer and uninstaller never touch.
 - **Portable zip** — `TrayClick-v<version>-x64-Portable.zip`: `trayclick.exe`, the README, the license, and a short portable note. No install — unzip, run the exe from anywhere.
