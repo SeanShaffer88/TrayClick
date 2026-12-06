@@ -7,23 +7,20 @@
 //! is reached through `use super::*`.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 use trayclick::{
     is_valid_burst_clicks, is_valid_burst_gap, is_valid_delay_minutes, is_valid_interval,
-    is_valid_keybind, is_valid_limit, is_valid_limit_seconds, is_valid_offset, is_valid_pixel_tol,
-    is_valid_press_ms, is_valid_ramp_seconds, is_valid_repeat_key, is_valid_scroll_amount,
-    key_name, other_monitor_centre, sanitize_slot_name, ClickAction, ClickButton, ClickMode,
-    TargetMode, MAX_INTERVAL_MS, MIN_INTERVAL_MS, VK_ESCAPE_CODE,
+    is_valid_limit, is_valid_limit_seconds, is_valid_offset, is_valid_pixel_tol, is_valid_press_ms,
+    is_valid_ramp_seconds, is_valid_scroll_amount, key_name, sanitize_slot_name, ClickAction,
+    ClickButton, ClickMode, TargetMode, MAX_INTERVAL_MS, MIN_INTERVAL_MS,
 };
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DrawTextW, EnumDisplayMonitors, FillRect, FrameRect, InvalidateRect,
-    SetBkColor, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, HMONITOR,
-    TRANSPARENT,
+    CreateSolidBrush, DrawTextW, FillRect, FrameRect, InvalidateRect, SetBkColor, SetBkMode,
+    SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
@@ -31,617 +28,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
 use super::*;
 
-// ---------- Set Keybind capture window ----------
-
-unsafe extern "system" fn capture_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let vk = wparam.0 as u32;
-            if vk == VK_ESCAPE_CODE || assign_capture_key(hwnd, vk) {
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_XBUTTONDOWN => {
-            // Mouse side buttons can be the keybind or the stop
-            // key (never the repeat key — it must be sendable as
-            // a keyboard event). GET_XBUTTON_WPARAM: 1 = X1,
-            // 2 = X2, mapping to VK 0x05 / 0x06.
-            let xb = (wparam.0 >> 16) & 0xFFFF;
-            let vk = 0x04 + xb as u32;
-            if (vk == 0x05 || vk == 0x06) && assign_capture_key(hwnd, vk) {
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_CTLCOLORSTATIC => {
-            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
-            SetTextColor(hdc, COLORREF(0x00F2F2F2));
-            SetBkMode(hdc, TRANSPARENT);
-            LRESULT(dialog_bg_brush().0 as isize)
-        }
-        WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            DIALOG_OPEN.store(false, Ordering::SeqCst);
-            // The assigning keypress is still physically held; make
-            // the poll thread treat it as the baseline, not a press.
-            RESYNC_DETECTOR.store(true, Ordering::SeqCst);
-            // A new assignment may change what needs registering.
-            post_main(WM_APP_REHOTKEY);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-/// Assign a captured key to the capture window's current target
-/// (0 = keybind, 1 = repeat key, 2 = stop key), when the key is
-/// valid for that target. Returns whether it assigned.
-fn assign_capture_key(_hwnd: HWND, vk: u32) -> bool {
-    match CAPTURE_FOR.load(Ordering::SeqCst) {
-        1 => {
-            if !is_valid_repeat_key(vk) {
-                return false;
-            }
-            REPEAT_VK.store(vk, Ordering::SeqCst);
-        }
-        2 => {
-            if !is_valid_keybind(vk) {
-                return false;
-            }
-            STOP_VK.store(vk, Ordering::SeqCst);
-        }
-        _ => {
-            if !is_valid_keybind(vk) {
-                return false;
-            }
-            KEYBIND_VK.store(vk, Ordering::SeqCst);
-        }
-    }
-    save_config(current_config());
-    true
-}
-
-pub fn open_capture_window(parent: HWND) {
-    open_capture(parent, 0);
-}
-
-/// Open the key capture window for a target: 0 = the toggle
-/// keybind, 1 = the Key action's repeat key, 2 = the stop-only
-/// key. The capture mechanics (and the resync-on-close that
-/// keeps the assigning press from counting as a use) are
-/// identical for all three.
-fn open_capture(parent: HWND, target: u32) {
-    if DIALOG_OPEN.swap(true, Ordering::SeqCst) {
-        return; // already open
-    }
-    CAPTURE_FOR.store(target, Ordering::SeqCst);
-    // Stop any clicking in progress so stray clicks can't hit the dialog.
-    lock_engine().clicking = false;
-    refresh_indicator(parent);
-    unsafe {
-        let instance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
-        static REGISTERED: AtomicBool = AtomicBool::new(false);
-        if !REGISTERED.swap(true, Ordering::SeqCst) {
-            let wc = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(capture_wndproc),
-                hInstance: instance.into(),
-                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                hbrBackground: CreateSolidBrush(COLORREF(0x00181818)),
-                lpszClassName: w!("TrayClickCapture"),
-                ..Default::default()
-            };
-            RegisterClassW(&wc);
-        }
-        let width = 360;
-        let height = 150;
-        let x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-        let y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-        let title = wide(match target {
-            1 => "TrayClick — Set Repeat Key",
-            2 => "TrayClick — Set Stop Key",
-            _ => "TrayClick — Set Keybind",
-        });
-        let hwnd = match CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("TrayClickCapture"),
-            PCWSTR(title.as_ptr()),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-            x,
-            y,
-            width,
-            height,
-            Some(parent),
-            None,
-            Some(instance.into()),
-            None,
-        ) {
-            Ok(h) => h,
-            Err(_) => {
-                DIALOG_OPEN.store(false, Ordering::SeqCst);
-                return;
-            }
-        };
-        let current = key_name(match target {
-            1 => REPEAT_VK.load(Ordering::SeqCst),
-            2 => STOP_VK.load(Ordering::SeqCst),
-            _ => KEYBIND_VK.load(Ordering::SeqCst),
-        });
-        let what = match target {
-            1 => "the key repeated by the Key action",
-            2 => "the stop-only key",
-            _ => "the toggle keybind",
-        };
-        let hint = if target == 1 {
-            ""
-        } else {
-            " A mouse side button works too."
-        };
-        let label = wide(&format!(
-            "Press a key to set {what}.{hint}\r\n\r\nCurrent: {current}\r\nEsc to cancel."
-        ));
-        let _ = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            PCWSTR(label.as_ptr()),
-            // WS_CHILD | WS_VISIBLE | SS_CENTER (0x0001 static style)
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(0x0000_0001),
-            16,
-            24,
-            width - 48,
-            height - 80,
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
-        );
-        let _ = SetFocus(Some(hwnd));
-    }
-}
-
-// ---------- Drag-point capture overlay ----------
-
-/// Which drag point the overlay is waiting for (0 = A, 1 = B), and
-/// its instruction label (so the text can change after point A).
-static DRAG_STEP: AtomicU32 = AtomicU32::new(0);
-static DRAG_LABEL: AtomicI32 = AtomicI32::new(0);
-
-unsafe extern "system" fn drag_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_LBUTTONDOWN => {
-            unsafe {
-                let mut pt = POINT::default();
-                if GetCursorPos(&mut pt).is_ok() {
-                    if DRAG_STEP.load(Ordering::SeqCst) == 0 {
-                        DRAG_AX.store(pt.x, Ordering::SeqCst);
-                        DRAG_AY.store(pt.y, Ordering::SeqCst);
-                        DRAG_STEP.store(1, Ordering::SeqCst);
-                        let label_raw = DRAG_LABEL.load(Ordering::SeqCst);
-                        if label_raw != 0 {
-                            let label = HWND(label_raw as isize as *mut c_void);
-                            let t = wide(
-                                "Point A set. Now click point B — where the drag ends. Esc cancels.",
-                            );
-                            let _ = SetWindowTextW(label, PCWSTR(t.as_ptr()));
-                        }
-                    } else {
-                        DRAG_BX.store(pt.x, Ordering::SeqCst);
-                        DRAG_BY.store(pt.y, Ordering::SeqCst);
-                        DRAG_SET.store(true, Ordering::SeqCst);
-                        save_config(current_config());
-                        let _ = DestroyWindow(hwnd);
-                    }
-                }
-            }
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            if wparam.0 as u32 == VK_ESCAPE_CODE {
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_CTLCOLORSTATIC => {
-            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
-            SetTextColor(hdc, COLORREF(0x00F2F2F2));
-            SetBkMode(hdc, TRANSPARENT);
-            LRESULT(dialog_bg_brush().0 as isize)
-        }
-        WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            DIALOG_OPEN.store(false, Ordering::SeqCst);
-            RESYNC_DETECTOR.store(true, Ordering::SeqCst);
-            DRAG_LABEL.store(0, Ordering::SeqCst);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-/// Cover the virtual screen with a dark overlay and record the
-/// user's next two clicks as the Drag action's points A and B.
-/// Opened from the settings window (which closes first, so no
-/// dialog is up); Esc cancels without changing the points.
-fn open_drag_overlay(parent: HWND) {
-    if DIALOG_OPEN.swap(true, Ordering::SeqCst) {
-        return; // a dialog is already open
-    }
-    DRAG_STEP.store(0, Ordering::SeqCst);
-    unsafe {
-        let instance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
-        static REGISTERED: AtomicBool = AtomicBool::new(false);
-        if !REGISTERED.swap(true, Ordering::SeqCst) {
-            let wc = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(drag_wndproc),
-                hInstance: instance.into(),
-                hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
-                hbrBackground: CreateSolidBrush(COLORREF(0x00181818)),
-                lpszClassName: w!("TrayClickDragPick"),
-                ..Default::default()
-            };
-            RegisterClassW(&wc);
-        }
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        let hwnd = match CreateWindowExW(
-            WINDOW_EX_STYLE(0x0000_0008), // WS_EX_TOPMOST
-            w!("TrayClickDragPick"),
-            w!("TrayClick — Set Drag Points"),
-            WS_POPUP | WS_VISIBLE,
-            vx,
-            vy,
-            vw,
-            vh,
-            Some(parent),
-            None,
-            Some(instance.into()),
-            None,
-        ) {
-            Ok(h) => h,
-            Err(_) => {
-                DIALOG_OPEN.store(false, Ordering::SeqCst);
-                return;
-            }
-        };
-        let label = wide("Click point A — where the drag starts. Esc cancels.");
-        if let Ok(lh) = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            PCWSTR(label.as_ptr()),
-            WS_CHILD | WS_VISIBLE,
-            32,
-            32,
-            900,
-            30,
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
-        ) {
-            DRAG_LABEL.store(lh.0 as i32, Ordering::SeqCst);
-        }
-        let _ = SetFocus(Some(hwnd));
-    }
-}
-
-// ---------- Crosshair point-pick overlay ----------
-
-/// What the pick overlay is capturing: 0 = one lock point,
-/// 1 = a multi-point sequence (up to 4 clicks).
-static PICK_MODE: AtomicU32 = AtomicU32::new(0);
-/// Points picked so far in this overlay session (sequence mode).
-static PICK_POINTS: OnceLock<Mutex<Vec<(i32, i32)>>> = OnceLock::new();
-static PICK_LABEL: AtomicI32 = AtomicI32::new(0);
-
-fn pick_points() -> &'static Mutex<Vec<(i32, i32)>> {
-    PICK_POINTS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-/// Commit the lock point just picked: store it, and remember the
-/// window it was picked on when window-relative is on, so later
-/// cycles can follow that window. Callers destroy the overlay
-/// first, so `WindowFromPoint` sees the real window under the
-/// point, not the overlay.
-fn commit_lock_point(x: i32, y: i32) {
-    LOCK_X.store(x, Ordering::SeqCst);
-    LOCK_Y.store(y, Ordering::SeqCst);
-    LOCK_SET.store(true, Ordering::SeqCst);
-    if LOCK_REL.load(Ordering::SeqCst) {
-        unsafe {
-            let pt = POINT { x, y };
-            let hwnd = WindowFromPoint(pt);
-            if !hwnd.is_invalid() {
-                let root = GetAncestor(hwnd, GET_ANCESTOR_FLAGS(2)); // GA_ROOT
-                if !root.is_invalid() {
-                    let mut rc = RECT::default();
-                    if GetWindowRect(root, &mut rc).is_ok() {
-                        LOCK_HWND.store(root.0 as i32, Ordering::SeqCst);
-                        LOCK_RX.store(x - rc.left, Ordering::SeqCst);
-                        LOCK_RY.store(y - rc.top, Ordering::SeqCst);
-                    }
-                }
-            }
-        }
-    }
-    save_config(current_config());
-}
-
-/// Commit the sequence points picked so far (at least one).
-fn commit_sequence() {
-    let points = pick_points()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let n = points.len().min(4);
-    for i in 0..n {
-        SEQ_X[i].store(points[i].0, Ordering::SeqCst);
-        SEQ_Y[i].store(points[i].1, Ordering::SeqCst);
-    }
-    SEQ_COUNT.store(n as u32, Ordering::SeqCst);
-    save_config(current_config());
-}
-
-unsafe extern "system" fn pick_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_LBUTTONDOWN => {
-            unsafe {
-                let mut pt = POINT::default();
-                if GetCursorPos(&mut pt).is_ok() {
-                    if PICK_MODE.load(Ordering::SeqCst) == 0 {
-                        // Destroy first: the window-relative
-                        // commit below looks through the point,
-                        // and it must not find this overlay.
-                        let _ = DestroyWindow(hwnd);
-                        commit_lock_point(pt.x, pt.y);
-                    } else {
-                        let mut points = pick_points()
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if points.len() < 4 {
-                            points.push((pt.x, pt.y));
-                            let count = points.len();
-                            let label_raw = PICK_LABEL.load(Ordering::SeqCst);
-                            if label_raw != 0 {
-                                let label = HWND(label_raw as isize as *mut c_void);
-                                let t = wide(&format!(
-                                    "Point {count} set. Click another (up to 4), or right-click to finish. Esc cancels."
-                                ));
-                                let _ = SetWindowTextW(label, PCWSTR(t.as_ptr()));
-                            }
-                            if count >= 4 {
-                                drop(points);
-                                commit_sequence();
-                                let _ = DestroyWindow(hwnd);
-                            }
-                        }
-                    }
-                }
-            }
-            LRESULT(0)
-        }
-        WM_RBUTTONDOWN => {
-            if PICK_MODE.load(Ordering::SeqCst) == 1 {
-                let has_points = !pick_points()
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .is_empty();
-                if has_points {
-                    commit_sequence();
-                    unsafe {
-                        let _ = DestroyWindow(hwnd);
-                    }
-                }
-            }
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            if wparam.0 as u32 == VK_ESCAPE_CODE {
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_CTLCOLORSTATIC => {
-            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
-            SetTextColor(hdc, COLORREF(0x00F2F2F2));
-            SetBkMode(hdc, TRANSPARENT);
-            LRESULT(dialog_bg_brush().0 as isize)
-        }
-        WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            DIALOG_OPEN.store(false, Ordering::SeqCst);
-            RESYNC_DETECTOR.store(true, Ordering::SeqCst);
-            PICK_LABEL.store(0, Ordering::SeqCst);
-            let mut points = pick_points()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            points.clear();
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-/// Cover the virtual screen with a dark crosshair overlay and
-/// record the user's clicks as the lock point (one click) or the
-/// multi-point sequence (up to four, right-click finishes early).
-/// Opened from the settings window (which closes first, so no
-/// dialog is up); Esc cancels without changing anything.
-fn open_pick_overlay(parent: HWND, for_sequence: bool) {
-    if DIALOG_OPEN.swap(true, Ordering::SeqCst) {
-        return; // a dialog is already open
-    }
-    PICK_MODE.store(if for_sequence { 1 } else { 0 }, Ordering::SeqCst);
-    pick_points()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
-    unsafe {
-        let instance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
-        static REGISTERED: AtomicBool = AtomicBool::new(false);
-        if !REGISTERED.swap(true, Ordering::SeqCst) {
-            let wc = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(pick_wndproc),
-                hInstance: instance.into(),
-                hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
-                hbrBackground: CreateSolidBrush(COLORREF(0x00181818)),
-                lpszClassName: w!("TrayClickPointPick"),
-                ..Default::default()
-            };
-            RegisterClassW(&wc);
-        }
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        let title = if for_sequence {
-            w!("TrayClick — Set Sequence Points")
-        } else {
-            w!("TrayClick — Pick Lock Point")
-        };
-        let hwnd = match CreateWindowExW(
-            WINDOW_EX_STYLE(0x0000_0008), // WS_EX_TOPMOST
-            w!("TrayClickPointPick"),
-            title,
-            WS_POPUP | WS_VISIBLE,
-            vx,
-            vy,
-            vw,
-            vh,
-            Some(parent),
-            None,
-            Some(instance.into()),
-            None,
-        ) {
-            Ok(h) => h,
-            Err(_) => {
-                DIALOG_OPEN.store(false, Ordering::SeqCst);
-                return;
-            }
-        };
-        let label = wide(if for_sequence {
-            "Click point 1 of up to 4 — right-click to finish. Esc cancels."
-        } else {
-            "Click anywhere to set the lock point. Esc cancels."
-        });
-        if let Ok(lh) = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            PCWSTR(label.as_ptr()),
-            WS_CHILD | WS_VISIBLE,
-            32,
-            32,
-            900,
-            30,
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
-        ) {
-            PICK_LABEL.store(lh.0 as i32, Ordering::SeqCst);
-        }
-        let _ = SetFocus(Some(hwnd));
-    }
-}
-
-// ---------- Other-monitor quick lock ----------
-
-/// Collect this process's monitor rects (left, top, right, bottom).
-fn monitor_rects() -> Vec<(i32, i32, i32, i32)> {
-    let mut rects: Vec<(i32, i32, i32, i32)> = Vec::new();
-    unsafe extern "system" fn cb(
-        _mon: HMONITOR,
-        _hdc: HDC,
-        rect: *mut RECT,
-        data: LPARAM,
-    ) -> windows::core::BOOL {
-        if rect.is_null() {
-            return windows::core::BOOL(1);
-        }
-        let rects = &mut *(data.0 as *mut Vec<(i32, i32, i32, i32)>);
-        let r = &*rect;
-        rects.push((r.left, r.top, r.right, r.bottom));
-        windows::core::BOOL(1)
-    }
-    unsafe {
-        let _ = EnumDisplayMonitors(
-            None,
-            None,
-            Some(cb),
-            LPARAM(&mut rects as *mut Vec<(i32, i32, i32, i32)> as isize),
-        );
-    }
-    rects
-}
-
-/// Set the lock point to the centre of the first monitor that
-/// does not contain the current lock point (or the cursor, when
-/// no point is set), and switch the target to Locked. With one
-/// monitor there is nowhere to jump — that just shows a note.
-fn lock_other_monitor(hwnd: HWND) {
-    let current = if LOCK_SET.load(Ordering::SeqCst) {
-        (LOCK_X.load(Ordering::SeqCst), LOCK_Y.load(Ordering::SeqCst))
-    } else {
-        match cursor_pos() {
-            Some(p) => p,
-            None => return,
-        }
-    };
-    match other_monitor_centre(&monitor_rects(), current) {
-        Some((x, y)) => {
-            LOCK_X.store(x, Ordering::SeqCst);
-            LOCK_Y.store(y, Ordering::SeqCst);
-            LOCK_SET.store(true, Ordering::SeqCst);
-            TARGET_MODE.store(target_u32(TargetMode::Locked), Ordering::SeqCst);
-            save_config(current_config());
-            relabel_interval_controls(hwnd);
-        }
-        None => unsafe {
-            let text = wide("Only one monitor was found, so there is no other monitor to lock to.");
-            let title = wide("TrayClick — Set Interval");
-            MessageBoxW(
-                Some(hwnd),
-                PCWSTR(text.as_ptr()),
-                PCWSTR(title.as_ptr()),
-                MB_OK | MB_ICONINFORMATION,
-            );
-        },
-    }
-}
-
 // ---------- Set Interval window ----------
 
 pub static INTERVAL_HWND: AtomicI32 = AtomicI32::new(0);
 
-unsafe extern "system" fn interval_wndproc(
+pub(crate) unsafe extern "system" fn interval_wndproc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
@@ -815,7 +206,7 @@ unsafe extern "system" fn interval_wndproc(
 }
 
 /// The caption of a mouse-button choice; the current one is ticked.
-fn button_caption(b: ClickButton, current: ClickButton) -> String {
+pub(crate) fn button_caption(b: ClickButton, current: ClickButton) -> String {
     if b == current {
         format!("✓ {}", b.label())
     } else {
@@ -823,7 +214,7 @@ fn button_caption(b: ClickButton, current: ClickButton) -> String {
     }
 }
 
-fn jitter_caption() -> &'static str {
+pub(crate) fn jitter_caption() -> &'static str {
     if JITTER_ON.load(Ordering::SeqCst) {
         "Jitter: On"
     } else {
@@ -831,11 +222,11 @@ fn jitter_caption() -> &'static str {
     }
 }
 
-fn mode_caption() -> String {
+pub(crate) fn mode_caption() -> String {
     format!("Mode: {}", current_mode().label())
 }
 
-fn stopkey_caption() -> String {
+pub(crate) fn stopkey_caption() -> String {
     let vk = STOP_VK.load(Ordering::SeqCst);
     if vk == 0 {
         "Stop key: none".to_string()
@@ -844,7 +235,7 @@ fn stopkey_caption() -> String {
     }
 }
 
-fn hotkey_caption() -> String {
+pub(crate) fn hotkey_caption() -> String {
     if HOTKEY_MODE.load(Ordering::SeqCst) {
         "Hotkeys: On".to_string()
     } else {
@@ -853,7 +244,7 @@ fn hotkey_caption() -> String {
 }
 
 /// The top bar's Start button caption: ticked while a run is on.
-fn top_start_caption() -> String {
+pub(crate) fn top_start_caption() -> String {
     if lock_engine().is_clicking_now() {
         "Start ✓".to_string()
     } else {
@@ -861,7 +252,7 @@ fn top_start_caption() -> String {
     }
 }
 
-fn delay_caption() -> String {
+pub(crate) fn delay_caption() -> String {
     let end = *delay_end()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -874,7 +265,7 @@ fn delay_caption() -> String {
     }
 }
 
-fn fs_caption() -> String {
+pub(crate) fn fs_caption() -> String {
     if FS_PAUSE.load(Ordering::SeqCst) {
         "Fullscreen pause: On".to_string()
     } else {
@@ -882,7 +273,7 @@ fn fs_caption() -> String {
     }
 }
 
-fn fg_caption() -> String {
+pub(crate) fn fg_caption() -> String {
     if FG_RULE.load(Ordering::SeqCst) {
         "App rule: On".to_string()
     } else {
@@ -902,11 +293,11 @@ pub fn fg_label_caption() -> String {
     }
 }
 
-fn pos_caption() -> String {
+pub(crate) fn pos_caption() -> String {
     format!("Target: {}", target_mode().label())
 }
 
-fn launch_caption() -> &'static str {
+pub(crate) fn launch_caption() -> &'static str {
     if START_ON_LAUNCH.load(Ordering::SeqCst) {
         "Start on launch: On"
     } else {
@@ -914,11 +305,11 @@ fn launch_caption() -> &'static str {
     }
 }
 
-fn action_caption() -> String {
+pub(crate) fn action_caption() -> String {
     format!("Action: {}", current_action().label())
 }
 
-fn alt_caption() -> &'static str {
+pub(crate) fn alt_caption() -> &'static str {
     if ALTERNATE.load(Ordering::SeqCst) {
         "Alternate buttons: On"
     } else {
@@ -926,11 +317,11 @@ fn alt_caption() -> &'static str {
     }
 }
 
-fn repeat_caption() -> String {
+pub(crate) fn repeat_caption() -> String {
     format!("Repeat key: {}", key_name(REPEAT_VK.load(Ordering::SeqCst)))
 }
 
-fn drag_caption() -> &'static str {
+pub(crate) fn drag_caption() -> &'static str {
     if DRAG_SET.load(Ordering::SeqCst) {
         "Drag points set ✓"
     } else {
@@ -938,7 +329,7 @@ fn drag_caption() -> &'static str {
     }
 }
 
-fn random_caption() -> &'static str {
+pub(crate) fn random_caption() -> &'static str {
     if RANDOM_ON.load(Ordering::SeqCst) {
         "Random: On"
     } else {
@@ -946,7 +337,7 @@ fn random_caption() -> &'static str {
     }
 }
 
-fn ramp_caption() -> &'static str {
+pub(crate) fn ramp_caption() -> &'static str {
     if RAMP_ON.load(Ordering::SeqCst) {
         "Ramp: On"
     } else {
@@ -955,11 +346,11 @@ fn ramp_caption() -> &'static str {
 }
 
 /// The settings window's outer width on every page.
-const SETTINGS_WIDTH: i32 = 440;
+pub(crate) const SETTINGS_WIDTH: i32 = 440;
 
 /// The settings window's outer height for a page (Clicking
 /// carries the trigger controls, Targeting the targeting rows).
-fn page_outer_height(page: u32) -> i32 {
+pub(crate) fn page_outer_height(page: u32) -> i32 {
     match page {
         0 => 690,
         2 => 610,
@@ -967,7 +358,7 @@ fn page_outer_height(page: u32) -> i32 {
     }
 }
 
-fn page_caption(page: u32) -> String {
+pub(crate) fn page_caption(page: u32) -> String {
     let name = match page {
         0 => "Clicking",
         1 => "Action",
@@ -980,7 +371,7 @@ fn page_caption(page: u32) -> String {
     }
 }
 
-fn pick_caption() -> String {
+pub(crate) fn pick_caption() -> String {
     if LOCK_SET.load(Ordering::SeqCst) {
         format!(
             "Pick lock point ✓ ({}, {})",
@@ -992,7 +383,7 @@ fn pick_caption() -> String {
     }
 }
 
-fn winrel_caption() -> &'static str {
+pub(crate) fn winrel_caption() -> &'static str {
     if LOCK_REL.load(Ordering::SeqCst) {
         "Window-relative: On"
     } else {
@@ -1000,7 +391,7 @@ fn winrel_caption() -> &'static str {
     }
 }
 
-fn region_caption() -> &'static str {
+pub(crate) fn region_caption() -> &'static str {
     if REGION_GUARD.load(Ordering::SeqCst) {
         "Region guard: On"
     } else {
@@ -1008,7 +399,7 @@ fn region_caption() -> &'static str {
     }
 }
 
-fn seq_caption() -> String {
+pub(crate) fn seq_caption() -> String {
     let n = SEQ_COUNT.load(Ordering::SeqCst);
     if n > 0 {
         format!("Set sequence ✓ ({n} points)")
@@ -1017,7 +408,7 @@ fn seq_caption() -> String {
     }
 }
 
-fn slot_coords_caption(i: usize) -> String {
+pub(crate) fn slot_coords_caption(i: usize) -> String {
     if SLOT_SET[i].load(Ordering::SeqCst) {
         format!(
             "{}, {}",
@@ -1029,7 +420,7 @@ fn slot_coords_caption(i: usize) -> String {
     }
 }
 
-fn pixel_caption() -> &'static str {
+pub(crate) fn pixel_caption() -> &'static str {
     if PIXEL_CHECK.load(Ordering::SeqCst) {
         "Pixel check: On"
     } else {
@@ -1037,7 +428,7 @@ fn pixel_caption() -> &'static str {
     }
 }
 
-fn sample_caption() -> String {
+pub(crate) fn sample_caption() -> String {
     if PIXEL_SET.load(Ordering::SeqCst) {
         format!("Sampled #{:06X}", PIXEL_RGB.load(Ordering::SeqCst))
     } else {
@@ -1046,7 +437,7 @@ fn sample_caption() -> String {
 }
 
 /// Repaint the button-row and jitter captions after a change.
-fn relabel_interval_controls(hwnd: HWND) {
+pub(crate) fn relabel_interval_controls(hwnd: HWND) {
     unsafe {
         for (id, b) in [
             (ID_IV_BTN_LEFT, ClickButton::Left),
@@ -1183,7 +574,7 @@ fn relabel_interval_controls(hwnd: HWND) {
 
 /// Apply a mouse-button choice: persists at once, the window stays
 /// open (unlike the interval presets, which close it).
-fn apply_button(hwnd: HWND, b: ClickButton) {
+pub(crate) fn apply_button(hwnd: HWND, b: ClickButton) {
     BUTTON.store(button_u32(b), Ordering::SeqCst);
     save_config(current_config());
     relabel_interval_controls(hwnd);
@@ -1192,7 +583,7 @@ fn apply_button(hwnd: HWND, b: ClickButton) {
     }
 }
 
-fn apply_jitter(hwnd: HWND) {
+pub(crate) fn apply_jitter(hwnd: HWND) {
     let on = !JITTER_ON.load(Ordering::SeqCst);
     JITTER_ON.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1202,7 +593,7 @@ fn apply_jitter(hwnd: HWND) {
     }
 }
 
-fn apply_mode(hwnd: HWND) {
+pub(crate) fn apply_mode(hwnd: HWND) {
     let next = match current_mode() {
         ClickMode::Click => ClickMode::Hold,
         ClickMode::Hold => ClickMode::Momentary,
@@ -1217,7 +608,7 @@ fn apply_mode(hwnd: HWND) {
 }
 
 /// Cycle the target mode: Follow → Locked → Sequence → Follow.
-fn apply_pos(hwnd: HWND) {
+pub(crate) fn apply_pos(hwnd: HWND) {
     let next = match target_mode() {
         TargetMode::Follow => TargetMode::Locked,
         TargetMode::Locked => TargetMode::Sequence,
@@ -1231,7 +622,7 @@ fn apply_pos(hwnd: HWND) {
     }
 }
 
-fn apply_launch(hwnd: HWND) {
+pub(crate) fn apply_launch(hwnd: HWND) {
     let on = !START_ON_LAUNCH.load(Ordering::SeqCst);
     START_ON_LAUNCH.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1243,7 +634,7 @@ fn apply_launch(hwnd: HWND) {
 
 /// Stop key: capture a key (or mouse side button) for it, using
 /// the same capture window as the keybind.
-fn apply_stopkey(hwnd: HWND) {
+pub(crate) fn apply_stopkey(hwnd: HWND) {
     unsafe {
         let parent = GetParent(hwnd).unwrap_or(hwnd);
         let _ = DestroyWindow(hwnd);
@@ -1251,7 +642,7 @@ fn apply_stopkey(hwnd: HWND) {
     }
 }
 
-fn apply_hotkey(hwnd: HWND) {
+pub(crate) fn apply_hotkey(hwnd: HWND) {
     HOTKEY_MODE.fetch_not(Ordering::SeqCst);
     save_config(current_config());
     if let Some(main) = main_hwnd() {
@@ -1265,7 +656,7 @@ fn apply_hotkey(hwnd: HWND) {
 
 /// Delayed start: arm the one-shot timer from the minutes edit,
 /// or cancel it when one is already counting down.
-fn apply_delay(hwnd: HWND) {
+pub(crate) fn apply_delay(hwnd: HWND) {
     let armed = delay_end()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1312,7 +703,7 @@ fn apply_delay(hwnd: HWND) {
     }
 }
 
-fn apply_fs(hwnd: HWND) {
+pub(crate) fn apply_fs(hwnd: HWND) {
     FS_PAUSE.fetch_not(Ordering::SeqCst);
     save_config(current_config());
     relabel_interval_controls(hwnd);
@@ -1321,7 +712,7 @@ fn apply_fs(hwnd: HWND) {
     }
 }
 
-fn apply_fg(hwnd: HWND) {
+pub(crate) fn apply_fg(hwnd: HWND) {
     FG_RULE.fetch_not(Ordering::SeqCst);
     save_config(current_config());
     relabel_interval_controls(hwnd);
@@ -1331,7 +722,7 @@ fn apply_fg(hwnd: HWND) {
 }
 
 /// Pick the foreground-rule app from the running windows.
-fn apply_fg_pick(hwnd: HWND) {
+pub(crate) fn apply_fg_pick(hwnd: HWND) {
     unsafe {
         let parent = GetParent(hwnd).unwrap_or(hwnd);
         let _ = DestroyWindow(hwnd);
@@ -1339,7 +730,7 @@ fn apply_fg_pick(hwnd: HWND) {
     }
 }
 
-fn apply_action(hwnd: HWND) {
+pub(crate) fn apply_action(hwnd: HWND) {
     let next = match current_action() {
         ClickAction::Single => ClickAction::Double,
         ClickAction::Double => ClickAction::Burst,
@@ -1356,7 +747,7 @@ fn apply_action(hwnd: HWND) {
     }
 }
 
-fn apply_alt(hwnd: HWND) {
+pub(crate) fn apply_alt(hwnd: HWND) {
     let on = !ALTERNATE.load(Ordering::SeqCst);
     ALTERNATE.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1367,7 +758,7 @@ fn apply_alt(hwnd: HWND) {
 }
 
 /// Read one numeric edit control in the settings window.
-fn read_edit_u32(hwnd: HWND, id: usize) -> Option<u32> {
+pub(crate) fn read_edit_u32(hwnd: HWND, id: usize) -> Option<u32> {
     let edit = unsafe { GetDlgItem(Some(hwnd), id as i32) }.ok()?;
     let mut buf = [0u16; 16];
     let n = unsafe { GetWindowTextW(edit, &mut buf) };
@@ -1382,7 +773,7 @@ fn read_edit_u32(hwnd: HWND, id: usize) -> Option<u32> {
 
 /// Read one signed numeric edit control (for the scroll amount,
 /// which may be negative).
-fn read_edit_i32(hwnd: HWND, id: usize) -> Option<i32> {
+pub(crate) fn read_edit_i32(hwnd: HWND, id: usize) -> Option<i32> {
     let edit = unsafe { GetDlgItem(Some(hwnd), id as i32) }.ok()?;
     let mut buf = [0u16; 16];
     let n = unsafe { GetWindowTextW(edit, &mut buf) };
@@ -1398,7 +789,7 @@ fn read_edit_i32(hwnd: HWND, id: usize) -> Option<i32> {
 /// Apply the four numeric action fields (burst clicks, burst gap,
 /// button-down time, scroll notches) at once; all must be valid,
 /// or nothing changes and a warning explains the ranges.
-fn apply_numbers(hwnd: HWND) {
+pub(crate) fn apply_numbers(hwnd: HWND) {
     let burst = read_edit_u32(hwnd, ID_IV_BURST_EDIT);
     let gap = read_edit_u32(hwnd, ID_IV_GAP_EDIT);
     let press = read_edit_u32(hwnd, ID_IV_PRESS_EDIT);
@@ -1432,7 +823,7 @@ fn apply_numbers(hwnd: HWND) {
     }
 }
 
-fn apply_random(hwnd: HWND) {
+pub(crate) fn apply_random(hwnd: HWND) {
     let on = !RANDOM_ON.load(Ordering::SeqCst);
     RANDOM_ON.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1442,7 +833,7 @@ fn apply_random(hwnd: HWND) {
     }
 }
 
-fn apply_ramp(hwnd: HWND) {
+pub(crate) fn apply_ramp(hwnd: HWND) {
     let on = !RAMP_ON.load(Ordering::SeqCst);
     RAMP_ON.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1454,7 +845,7 @@ fn apply_ramp(hwnd: HWND) {
 
 /// Apply the timing fields (random-range max, ramp target, ramp
 /// duration) at once; all must be valid, or nothing changes.
-fn apply_timing(hwnd: HWND) {
+pub(crate) fn apply_timing(hwnd: HWND) {
     let max = read_edit_u32(hwnd, ID_IV_MAX_EDIT);
     let to = read_edit_u32(hwnd, ID_IV_RAMP_TO_EDIT);
     let secs = read_edit_u32(hwnd, ID_IV_RAMP_SECS_EDIT);
@@ -1487,7 +878,7 @@ fn apply_timing(hwnd: HWND) {
 /// Set the auto-stop limit from the edit control (0 = no limit).
 /// Like the other toggles this applies at once and keeps the
 /// window open; only a bad value interrupts, with a warning.
-fn apply_limit(hwnd: HWND) {
+pub(crate) fn apply_limit(hwnd: HWND) {
     let mut ok = false;
     if let Ok(edit) = unsafe { GetDlgItem(Some(hwnd), ID_IV_LIMIT_EDIT as i32) } {
         let mut buf = [0u16; 16];
@@ -1524,7 +915,7 @@ fn apply_limit(hwnd: HWND) {
 /// Set the auto-stop time limit from the edit control (0 = no
 /// limit). Mirrors `apply_limit`: applies at once and keeps the
 /// window open; only a bad value interrupts, with a warning.
-fn apply_limit_seconds(hwnd: HWND) {
+pub(crate) fn apply_limit_seconds(hwnd: HWND) {
     let mut ok = false;
     if let Ok(edit) = unsafe { GetDlgItem(Some(hwnd), ID_IV_LIMIT_SEC_EDIT as i32) } {
         let mut buf = [0u16; 16];
@@ -1561,7 +952,7 @@ fn apply_limit_seconds(hwnd: HWND) {
 /// Owner-draw the top bar's Start/Stop buttons: Start is a red
 /// fill with a brighter red border and white text; Stop is the
 /// charcoal background with a red border and red text.
-fn draw_run_button(dis: &DRAWITEMSTRUCT) {
+pub(crate) fn draw_run_button(dis: &DRAWITEMSTRUCT) {
     let start = dis.CtlID as usize == ID_IV_TOP_START;
     unsafe {
         let hdc = dis.hDC;
@@ -1597,7 +988,7 @@ fn draw_run_button(dis: &DRAWITEMSTRUCT) {
 
 /// Read a free-text edit control (slot names allow letters and
 /// spaces, so the numeric readers do not apply).
-fn read_edit_text(hwnd: HWND, id: usize) -> String {
+pub(crate) fn read_edit_text(hwnd: HWND, id: usize) -> String {
     let Ok(edit) = (unsafe { GetDlgItem(Some(hwnd), id as i32) }) else {
         return String::new();
     };
@@ -1609,7 +1000,7 @@ fn read_edit_text(hwnd: HWND, id: usize) -> String {
     String::from_utf16_lossy(&buf[..n as usize])
 }
 
-fn warn(hwnd: HWND, msg: &str) {
+pub(crate) fn warn(hwnd: HWND, msg: &str) {
     let text = wide(msg);
     let title = wide("TrayClick — Set Interval");
     unsafe {
@@ -1622,7 +1013,7 @@ fn warn(hwnd: HWND, msg: &str) {
     }
 }
 
-fn apply_winrel(hwnd: HWND) {
+pub(crate) fn apply_winrel(hwnd: HWND) {
     let on = !LOCK_REL.load(Ordering::SeqCst);
     LOCK_REL.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1632,7 +1023,7 @@ fn apply_winrel(hwnd: HWND) {
     }
 }
 
-fn apply_region(hwnd: HWND) {
+pub(crate) fn apply_region(hwnd: HWND) {
     let on = !REGION_GUARD.load(Ordering::SeqCst);
     REGION_GUARD.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1642,7 +1033,7 @@ fn apply_region(hwnd: HWND) {
     }
 }
 
-fn apply_pixel(hwnd: HWND) {
+pub(crate) fn apply_pixel(hwnd: HWND) {
     let on = !PIXEL_CHECK.load(Ordering::SeqCst);
     PIXEL_CHECK.store(on, Ordering::SeqCst);
     save_config(current_config());
@@ -1657,7 +1048,7 @@ fn apply_pixel(hwnd: HWND) {
 /// settings window is up when this runs, so in practice the
 /// cursor is over this window — pick a lock point first, then
 /// sample (the sample reads the lock point, under the window).
-fn apply_pixel_sample(hwnd: HWND) {
+pub(crate) fn apply_pixel_sample(hwnd: HWND) {
     let (x, y) = if LOCK_SET.load(Ordering::SeqCst) || target_mode() != TargetMode::Follow {
         locked_point()
     } else {
@@ -1677,7 +1068,7 @@ fn apply_pixel_sample(hwnd: HWND) {
     }
 }
 
-fn apply_tol(hwnd: HWND) {
+pub(crate) fn apply_tol(hwnd: HWND) {
     match read_edit_u32(hwnd, ID_IV_TOL_EDIT) {
         Some(n) if is_valid_pixel_tol(n) => {
             PIXEL_TOL.store(n, Ordering::SeqCst);
@@ -1690,7 +1081,7 @@ fn apply_tol(hwnd: HWND) {
     }
 }
 
-fn apply_offset(hwnd: HWND) {
+pub(crate) fn apply_offset(hwnd: HWND) {
     let x = read_edit_i32(hwnd, ID_IV_OFF_X_EDIT);
     let y = read_edit_i32(hwnd, ID_IV_OFF_Y_EDIT);
     let valid =
@@ -1707,7 +1098,7 @@ fn apply_offset(hwnd: HWND) {
     }
 }
 
-fn apply_seq_clear(hwnd: HWND) {
+pub(crate) fn apply_seq_clear(hwnd: HWND) {
     SEQ_COUNT.store(0, Ordering::SeqCst);
     save_config(current_config());
     relabel_interval_controls(hwnd);
@@ -1716,11 +1107,11 @@ fn apply_seq_clear(hwnd: HWND) {
     }
 }
 
-const SLOT_NAME_IDS: [usize; 3] = [ID_IV_SLOT1_NAME, ID_IV_SLOT2_NAME, ID_IV_SLOT3_NAME];
+pub(crate) const SLOT_NAME_IDS: [usize; 3] = [ID_IV_SLOT1_NAME, ID_IV_SLOT2_NAME, ID_IV_SLOT3_NAME];
 
 /// Save a slot: the current lock point when one is set, else the
 /// cursor position, under the (sanitized) name in its edit box.
-fn apply_slot_save(hwnd: HWND, i: usize) {
+pub(crate) fn apply_slot_save(hwnd: HWND, i: usize) {
     let point = if LOCK_SET.load(Ordering::SeqCst) {
         Some((LOCK_X.load(Ordering::SeqCst), LOCK_Y.load(Ordering::SeqCst)))
     } else {
@@ -1752,7 +1143,7 @@ fn apply_slot_save(hwnd: HWND, i: usize) {
 
 /// Use a slot: it becomes the lock point and the target switches
 /// to Locked. An empty slot just explains itself.
-fn apply_slot_use(hwnd: HWND, i: usize) {
+pub(crate) fn apply_slot_use(hwnd: HWND, i: usize) {
     if !SLOT_SET[i].load(Ordering::SeqCst) {
         warn(
             hwnd,
@@ -1778,7 +1169,7 @@ fn apply_slot_use(hwnd: HWND, i: usize) {
 /// page buttons at the bottom. The window remembers its page
 /// across opens (item 49, partial — remembering the window
 /// position itself lands in slice 7).
-fn show_page(hwnd: HWND, page: u32) {
+pub(crate) fn show_page(hwnd: HWND, page: u32) {
     CURRENT_PAGE.store(page, Ordering::SeqCst);
     unsafe {
         let _ = SetWindowPos(
@@ -1818,215 +1209,6 @@ fn show_page(hwnd: HWND, page: u32) {
         }
     }
     relabel_interval_controls(hwnd);
-}
-
-// ---------- App picker (foreground-rule target) ----------
-
-/// EnumWindows callback: collect (title, exe) for visible,
-/// titled windows belonging to other processes.
-unsafe extern "system" fn app_pick_enum(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-    let out = &mut *(lparam.0 as *mut Vec<(String, String)>);
-    let keep = windows::core::BOOL(1);
-    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
-        return keep;
-    }
-    let len = unsafe { GetWindowTextLengthW(hwnd) };
-    if len <= 0 {
-        return keep;
-    }
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    if pid == 0 || pid == std::process::id() {
-        return keep;
-    }
-    let mut tbuf = vec![0u16; len as usize + 1];
-    let n = unsafe { GetWindowTextW(hwnd, &mut tbuf) };
-    if n <= 0 {
-        return keep;
-    }
-    let title = String::from_utf16_lossy(&tbuf[..n as usize]);
-    if title == "Program Manager" {
-        return keep;
-    }
-    if let Some(exe) = process_exe_name(pid) {
-        out.push((title, exe));
-    }
-    keep
-}
-
-unsafe extern "system" fn app_pick_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    const LB_GETCURSEL: usize = 0x0188;
-    const LBN_DBLCLK: usize = 2;
-    match msg {
-        WM_COMMAND => {
-            let id = wparam.0 & 0xFFFF;
-            let code = (wparam.0 >> 16) & 0xFFFF;
-            if id == ID_AP_SELECT || (id == ID_AP_LIST && code == LBN_DBLCLK) {
-                let list = GetDlgItem(Some(hwnd), ID_AP_LIST as i32).unwrap_or_default();
-                let idx =
-                    SendMessageW(list, LB_GETCURSEL as u32, Some(WPARAM(0)), Some(LPARAM(0))).0;
-                if idx >= 0 {
-                    let exes = app_pick_exes()
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .clone();
-                    if let Some(exe) = exes.get(idx as usize) {
-                        *fg_exe()
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = exe.clone();
-                        FG_RULE.store(true, Ordering::SeqCst);
-                        save_config(current_config());
-                    }
-                }
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_CTLCOLORSTATIC => {
-            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
-            SetTextColor(hdc, COLORREF(0x00F2F2F2));
-            SetBkMode(hdc, TRANSPARENT);
-            LRESULT(dialog_bg_brush().0 as isize)
-        }
-        WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            DIALOG_OPEN.store(false, Ordering::SeqCst);
-            RESYNC_DETECTOR.store(true, Ordering::SeqCst);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-/// List the running apps' windows; picking one sets it as the
-/// foreground-rule app (and turns the rule on).
-fn open_app_picker(parent: HWND) {
-    if DIALOG_OPEN.swap(true, Ordering::SeqCst) {
-        return; // already open
-    }
-    // Stop any clicking in progress so stray clicks can't hit it.
-    lock_engine().clicking = false;
-    refresh_indicator(parent);
-    unsafe {
-        let instance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
-        static REGISTERED: AtomicBool = AtomicBool::new(false);
-        if !REGISTERED.swap(true, Ordering::SeqCst) {
-            let wc = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(app_pick_wndproc),
-                hInstance: instance.into(),
-                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                hbrBackground: CreateSolidBrush(COLORREF(0x00181818)),
-                lpszClassName: w!("TrayClickAppPick"),
-                ..Default::default()
-            };
-            RegisterClassW(&wc);
-        }
-        let mut found: Vec<(String, String)> = Vec::new();
-        let _ = EnumWindows(
-            Some(app_pick_enum),
-            LPARAM(&mut found as *mut Vec<(String, String)> as isize),
-        );
-        found.sort_by(|a, b| {
-            a.1.to_lowercase()
-                .cmp(&b.1.to_lowercase())
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        found.dedup();
-        let width = 480;
-        let height = 400;
-        let x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-        let y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-        let hwnd = match CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("TrayClickAppPick"),
-            w!("TrayClick — Pick Foreground App"),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-            x,
-            y,
-            width,
-            height,
-            Some(parent),
-            None,
-            Some(instance.into()),
-            None,
-        ) {
-            Ok(h) => h,
-            Err(_) => {
-                DIALOG_OPEN.store(false, Ordering::SeqCst);
-                return;
-            }
-        };
-        let label = wide("Pick the app the clicks should follow:");
-        let _ = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            PCWSTR(label.as_ptr()),
-            WS_CHILD | WS_VISIBLE,
-            12,
-            10,
-            440,
-            20,
-            Some(hwnd),
-            None,
-            Some(instance.into()),
-            None,
-        );
-        // LISTBOX with LBS_NOTIFY (0x0001) + border + vscroll.
-        let list = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("LISTBOX"),
-            PCWSTR::null(),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WINDOW_STYLE(0x0000_0001),
-            12,
-            36,
-            440,
-            288,
-            Some(hwnd),
-            Some(HMENU(ID_AP_LIST as *mut c_void)),
-            Some(instance.into()),
-            None,
-        );
-        const LB_ADDSTRING: usize = 0x0180;
-        let mut exes: Vec<String> = Vec::new();
-        if let Ok(list) = list {
-            for (title, exe) in &found {
-                let row = wide(&format!("{title}  —  {exe}"));
-                let _ = SendMessageW(
-                    list,
-                    LB_ADDSTRING as u32,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(row.as_ptr() as isize)),
-                );
-                exes.push(exe.clone());
-            }
-        }
-        *app_pick_exes()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = exes;
-        let _ = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("BUTTON"),
-            w!("Choose"),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            332,
-            330,
-            120,
-            30,
-            Some(hwnd),
-            Some(HMENU(ID_AP_SELECT as *mut c_void)),
-            Some(instance.into()),
-            None,
-        );
-    }
 }
 
 pub fn open_interval_window(parent: HWND) {
