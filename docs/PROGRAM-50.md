@@ -104,3 +104,4 @@ Standing constraints for every slice:
 ## Status log
 
 - 2026-10-25 — Slice 4 shipped as v0.9.0: items 18–25 (momentary mode, X1/X2 keybinds, stop-only key, RegisterHotKey option, delayed start, foreground-app rule, fullscreen auto-pause, CLI control incl. --profile forwarding). 26 of 50 items done. Release shape changed with this version per SEAN's clarified standing rule: exactly two assets (loose installer exe + portable zip).
+- 2026-12-06 — v1.0.4: seven approved hardening fixes (config field validation, release-URL allowlist, WM_COPYDATA bounds, --profile CLI guard, release workflow de-hardcoding, screen-DC reuse for sampling, second-instance check before CLI forwarding). src/main.rs split into src/win/settings.rs and src/win/update.rs; library gate: 86/86 tests. The status log above stops at Slice 4; CHANGELOG.md is the current record.
