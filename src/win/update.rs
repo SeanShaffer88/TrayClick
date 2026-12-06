@@ -29,8 +29,9 @@ use super::*;
 // ---------- update check (1.0.0) ----------
 
 /// The launch-time update check, on its own thread so startup
-/// never waits for the network. It runs at every launch — there
-/// is deliberately no setting for it — and its only visible trace
+/// never waits for the network. It runs at every launch unless the
+/// user turned `check_updates` off in the settings (persisted in
+/// config.json), and its only visible trace
 /// is the prompt window when GitHub's latest release is newer
 /// than this build. Every failure along the way (offline, DNS,
 /// TLS, a non-200 reply, a body that does not parse) simply ends

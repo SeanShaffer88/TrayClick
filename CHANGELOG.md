@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Settings reorganized around the simple experience.** The first page (Clicking) now carries only the everyday controls — interval presets/custom value, mouse button, jitter, mode, target, auto-stop limits — plus the always-visible top bar (keybind, interval, Start/Stop). The automation rows (stop-only key, hotkey mode, delayed start, start-on-launch, fullscreen pause, foreground-app rule) moved to a new fourth page, **Advanced**; Action and Targeting are unchanged. The window title now reads "Settings".
+- **Profiles are real.** Save the current settings under a name (Settings → Advanced, or `--profile <name>` on a cold start) and load them again from the same page or via `trayclick.exe --profile <name>` in the running copy. Profiles live in `data\profiles\<name>.json` next to the exe.
+- **Update check can be turned off.** New persisted setting `check_updates` (default on, so older configs are unchanged): the **Check for updates at launch** toggle on the Advanced page. When off, the launch-time GitHub check does not run at all. The check still only ever opens the release page in the browser.
+- **Source modularized.** `src/lib.rs` is now a facade over `src/lib/` modules (values, engine, input, targeting, config, cli, release, ico, tests); `src/main.rs` is a thin entry point over `src/win/` modules (state, config_io, engine, tray, autostart, theme, window, cli, run, settings, overlays, update). No behavior change; the public library API is unchanged.
+
 ## 1.0.4 - 2026-12-06
 
 - Settings files are validated field by field: a field that is present but not the value it should be rejects the whole file (TrayClick then starts from defaults), instead of quietly falling back to a default mid-file. Absent fields still default, so every older config still loads. A number that merely starts with digits (`12abc`, `1.5`) now counts as invalid too, as does a file that is not one JSON object.
