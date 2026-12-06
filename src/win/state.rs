@@ -120,6 +120,11 @@ pub(crate) const ID_IV_TOP_KEYNAME: usize = 2140;
 pub(crate) const ID_IV_TOP_KEYBIND: usize = 2141;
 pub(crate) const ID_IV_TOP_START: usize = 2142;
 pub(crate) const ID_IV_TOP_STOP: usize = 2143;
+pub(crate) const ID_IV_PAGE_ADV: usize = 2144;
+pub(crate) const ID_IV_UPDATE: usize = 2145;
+pub(crate) const ID_IV_PROF_NAME: usize = 2146;
+pub(crate) const ID_IV_PROF_SAVE: usize = 2147;
+pub(crate) const ID_IV_PROF_LOAD: usize = 2148;
 // App-picker window controls (0.9.0).
 pub(crate) const ID_AP_LIST: usize = 3001;
 pub(crate) const ID_AP_SELECT: usize = 3002;

@@ -71,7 +71,7 @@ pub(crate) unsafe extern "system" fn interval_wndproc(
                         let text = wide(&format!(
                             "Enter a whole number from {MIN_INTERVAL_MS} to {MAX_INTERVAL_MS} (milliseconds)."
                         ));
-                        let title = wide("TrayClick — Set Interval");
+                        let title = wide("TrayClick — Settings");
                         MessageBoxW(
                             Some(hwnd),
                             PCWSTR(text.as_ptr()),
@@ -138,6 +138,7 @@ pub(crate) unsafe extern "system" fn interval_wndproc(
                 ID_IV_PAGE_CLICK => show_page(hwnd, 0),
                 ID_IV_PAGE_ACTION => show_page(hwnd, 1),
                 ID_IV_PAGE_TARGET => show_page(hwnd, 2),
+                ID_IV_PAGE_ADV => show_page(hwnd, 3),
                 ID_IV_PICK_LOCK => {
                     let parent = unsafe { GetParent(hwnd) }.unwrap_or_default();
                     let _ = DestroyWindow(hwnd);
@@ -348,12 +349,14 @@ pub(crate) fn ramp_caption() -> &'static str {
 /// The settings window's outer width on every page.
 pub(crate) const SETTINGS_WIDTH: i32 = 440;
 
-/// The settings window's outer height for a page (Clicking
-/// carries the trigger controls, Targeting the targeting rows).
+/// The settings window's outer height for a page (Clicking is the
+/// everyday view, Targeting the targeting rows, Advanced the
+/// automation rows moved off the first page).
 pub(crate) fn page_outer_height(page: u32) -> i32 {
     match page {
-        0 => 690,
+        0 => 530,
         2 => 610,
+        3 => 510,
         _ => 428,
     }
 }
@@ -362,7 +365,8 @@ pub(crate) fn page_caption(page: u32) -> String {
     let name = match page {
         0 => "Clicking",
         1 => "Action",
-        _ => "Targeting",
+        2 => "Targeting",
+        _ => "Advanced",
     };
     if CURRENT_PAGE.load(Ordering::SeqCst) == page {
         format!("✓ {name}")
@@ -517,6 +521,7 @@ pub(crate) fn relabel_interval_controls(hwnd: HWND) {
             (ID_IV_PAGE_CLICK, 0),
             (ID_IV_PAGE_ACTION, 1),
             (ID_IV_PAGE_TARGET, 2),
+            (ID_IV_PAGE_ADV, 3),
         ] {
             if let Ok(pb) = GetDlgItem(Some(hwnd), id as i32) {
                 let t = wide(&page_caption(page));
@@ -811,7 +816,7 @@ pub(crate) fn apply_numbers(hwnd: HWND) {
         let text = wide(
             "Burst: 1 to 100 clicks. Gap: 1 to 1000 ms. Down: 0 to 1000 ms (0 = instant). Scroll: -10 to 10 notches, not 0.",
         );
-        let title = wide("TrayClick — Set Interval");
+        let title = wide("TrayClick — Settings");
         unsafe {
             MessageBoxW(
                 Some(hwnd),
@@ -863,7 +868,7 @@ pub(crate) fn apply_timing(hwnd: HWND) {
     } else {
         let text =
             wide("Max and Ramp-to: 0 (unset) or 1 to 60000 ms. Ramp duration: 1 to 86400 seconds.");
-        let title = wide("TrayClick — Set Interval");
+        let title = wide("TrayClick — Settings");
         unsafe {
             MessageBoxW(
                 Some(hwnd),
@@ -900,7 +905,7 @@ pub(crate) fn apply_limit(hwnd: HWND) {
         }
     } else {
         let text = wide("Enter a whole number of clicks from 0 (no limit) to 100000000.");
-        let title = wide("TrayClick — Set Interval");
+        let title = wide("TrayClick — Settings");
         unsafe {
             MessageBoxW(
                 Some(hwnd),
@@ -937,7 +942,7 @@ pub(crate) fn apply_limit_seconds(hwnd: HWND) {
         }
     } else {
         let text = wide("Enter a whole number of seconds from 0 (no limit) to 604800.");
-        let title = wide("TrayClick — Set Interval");
+        let title = wide("TrayClick — Settings");
         unsafe {
             MessageBoxW(
                 Some(hwnd),
@@ -1002,7 +1007,7 @@ pub(crate) fn read_edit_text(hwnd: HWND, id: usize) -> String {
 
 pub(crate) fn warn(hwnd: HWND, msg: &str) {
     let text = wide(msg);
-    let title = wide("TrayClick — Set Interval");
+    let title = wide("TrayClick — Settings");
     unsafe {
         MessageBoxW(
             Some(hwnd),
@@ -1198,9 +1203,10 @@ pub(crate) fn show_page(hwnd: HWND, page: u32) {
             // The page buttons form a footer row (0.11.0; they
             // were tabs at the top before).
             for (id, x, w) in [
-                (ID_IV_PAGE_CLICK, 16, 120),
-                (ID_IV_PAGE_ACTION, 142, 120),
-                (ID_IV_PAGE_TARGET, 268, 140),
+                (ID_IV_PAGE_CLICK, 16, 93),
+                (ID_IV_PAGE_ACTION, 115, 93),
+                (ID_IV_PAGE_TARGET, 214, 93),
+                (ID_IV_PAGE_ADV, 313, 95),
             ] {
                 if let Ok(btn) = GetDlgItem(Some(hwnd), id as i32) {
                     let _ = SetWindowPos(btn, None, x, rc.bottom - 34, w, 26, SWP_NOZORDER);
@@ -1240,7 +1246,7 @@ pub fn open_interval_window(parent: HWND) {
         let hwnd = match CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("TrayClickInterval"),
-            w!("TrayClick — Set Interval"),
+            w!("TrayClick — Settings"),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
             x,
             y,
@@ -1420,6 +1426,16 @@ pub fn open_interval_window(parent: HWND) {
             28,
             ID_IV_PAGE_TARGET,
         );
+        let _ = child(
+            w!("BUTTON"),
+            &page_caption(3),
+            btn_style,
+            368,
+            8,
+            60,
+            28,
+            ID_IV_PAGE_ADV,
+        );
 
         // ----- Page 0: Clicking -----
         // Group: Auto-stop — the click limit and (0.11.0) the
@@ -1505,7 +1521,9 @@ pub fn open_interval_window(parent: HWND) {
             ID_IV_LIMIT_SEC_SET,
         );
 
-        // Group: Click options.
+        // Group: Click options — the everyday controls (interval,
+        // button, jitter, mode). The automation rows live on the
+        // Advanced page.
         let _ = child_p(
             0,
             w!("BUTTON"),
@@ -1514,7 +1532,7 @@ pub fn open_interval_window(parent: HWND) {
             16,
             152,
             392,
-            346,
+            184,
             0,
         );
         let _ = child_p(
@@ -1632,122 +1650,6 @@ pub fn open_interval_window(parent: HWND) {
             28,
             ID_IV_MODE,
         );
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            launch_caption(),
-            btn_style,
-            32,
-            322,
-            360,
-            28,
-            ID_IV_LAUNCH,
-        );
-        let sk_cap = stopkey_caption();
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            &sk_cap,
-            btn_style,
-            32,
-            356,
-            176,
-            28,
-            ID_IV_STOPKEY,
-        );
-        let hk_cap = hotkey_caption();
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            &hk_cap,
-            btn_style,
-            216,
-            356,
-            176,
-            28,
-            ID_IV_HOTKEY,
-        );
-        let _ = child_p(
-            0,
-            w!("STATIC"),
-            "Start in (min):",
-            label_style,
-            32,
-            396,
-            104,
-            18,
-            0,
-        );
-        let _ = child_p(
-            0,
-            w!("EDIT"),
-            "10",
-            edit_signed_style,
-            140,
-            390,
-            52,
-            28,
-            ID_IV_DELAY_EDIT,
-        );
-        let dl_cap = delay_caption();
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            &dl_cap,
-            btn_style,
-            200,
-            390,
-            192,
-            28,
-            ID_IV_DELAY,
-        );
-        let fs_cap = fs_caption();
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            &fs_cap,
-            btn_style,
-            32,
-            424,
-            176,
-            28,
-            ID_IV_FS,
-        );
-        let fg_cap = fg_caption();
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            &fg_cap,
-            btn_style,
-            216,
-            424,
-            176,
-            28,
-            ID_IV_FG,
-        );
-        let _ = child_p(
-            0,
-            w!("BUTTON"),
-            "Pick app...",
-            btn_style,
-            32,
-            458,
-            140,
-            28,
-            ID_IV_FG_PICK,
-        );
-        let fgl_cap = fg_label_caption();
-        let _ = child_p(
-            0,
-            w!("STATIC"),
-            &fgl_cap,
-            label_style,
-            180,
-            463,
-            212,
-            18,
-            ID_IV_FG_LABEL,
-        );
 
         // Group: Cursor position.
         let _ = child_p(
@@ -1756,7 +1658,7 @@ pub fn open_interval_window(parent: HWND) {
             "Cursor position",
             group_style,
             16,
-            508,
+            352,
             392,
             62,
             0,
@@ -1767,10 +1669,141 @@ pub fn open_interval_window(parent: HWND) {
             &pos_caption(),
             btn_style,
             32,
-            528,
+            372,
             360,
             28,
             ID_IV_POS,
+        );
+
+        // ----- Page 3: Advanced -----
+        // The automation and app-behaviour rows that used to sit on
+        // the Clicking page: they stay available, one page back.
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            "Automation",
+            group_style,
+            16,
+            46,
+            392,
+            200,
+            0,
+        );
+        let sk_cap = stopkey_caption();
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            &sk_cap,
+            btn_style,
+            32,
+            72,
+            176,
+            28,
+            ID_IV_STOPKEY,
+        );
+        let hk_cap = hotkey_caption();
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            &hk_cap,
+            btn_style,
+            216,
+            72,
+            176,
+            28,
+            ID_IV_HOTKEY,
+        );
+        let _ = child_p(
+            3,
+            w!("STATIC"),
+            "Start in (min):",
+            label_style,
+            32,
+            106,
+            104,
+            18,
+            0,
+        );
+        let _ = child_p(
+            3,
+            w!("EDIT"),
+            "10",
+            edit_signed_style,
+            140,
+            100,
+            52,
+            28,
+            ID_IV_DELAY_EDIT,
+        );
+        let dl_cap = delay_caption();
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            &dl_cap,
+            btn_style,
+            200,
+            100,
+            192,
+            28,
+            ID_IV_DELAY,
+        );
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            launch_caption(),
+            btn_style,
+            32,
+            138,
+            360,
+            28,
+            ID_IV_LAUNCH,
+        );
+        let fs_cap = fs_caption();
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            &fs_cap,
+            btn_style,
+            32,
+            172,
+            176,
+            28,
+            ID_IV_FS,
+        );
+        let fg_cap = fg_caption();
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            &fg_cap,
+            btn_style,
+            216,
+            172,
+            176,
+            28,
+            ID_IV_FG,
+        );
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            "Pick app...",
+            btn_style,
+            32,
+            206,
+            140,
+            28,
+            ID_IV_FG_PICK,
+        );
+        let fgl_cap = fg_label_caption();
+        let _ = child_p(
+            3,
+            w!("STATIC"),
+            &fgl_cap,
+            label_style,
+            180,
+            211,
+            212,
+            18,
+            ID_IV_FG_LABEL,
         );
         // ----- Page 1: Action -----
         let _ = child_p(
@@ -2290,7 +2323,7 @@ pub fn open_interval_window(parent: HWND) {
         // page buttons at the bottom).
         let _ = child(
             w!("STATIC"),
-            "Pages group the settings. Presets and toggles apply at once; numbers apply with their Set buttons. Esc closes.",
+            "Clicking is the everyday view; Action, Targeting, and Advanced hold the rest. Toggles apply at once; numbers apply with their Set buttons. Esc closes.",
             label_style,
             16,
             380,
