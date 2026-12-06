@@ -65,15 +65,15 @@ While clicking is on in the default Follow target, clicking follows your cursor 
 
 ## Screenshots
 
-Both captures below are from **v0.3.1** and are kept for reference; the current settings window (four pages, Advanced included, since v1.1.0) is not yet captured — see [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md) for the exact v1.1.0 shots still required.
+The tray menu (captured on v1.1.0), with the current keybind and interval shown in brackets:
 
-The tray menu (v0.3.1; since 0.4.0 it has six items, adding **Start with Windows**), with the current keybind and interval shown in brackets:
+![TrayClick tray menu](docs/screenshots/tray-menu.jpg)
 
-![TrayClick tray menu (v0.3.1)](docs/screenshots/tray-menu.png)
+The settings window on its default **Clicking** page (captured on v1.1.0): the top bar (keybind, interval, Start/Stop), the everyday controls, and the footer page buttons — **Action**, **Targeting**, and **Advanced** hold the rest:
 
-The settings window as of v0.3.1 — it has grown a lot since (paged since 0.8.0, charcoal theme and top bar since 0.11.0, Advanced page in the next release):
+![TrayClick settings window, Clicking page](docs/screenshots/settings-clicking.jpg)
 
-![TrayClick settings window (v0.3.1)](docs/screenshots/set-interval.png)
+More captures (the Advanced page, the keybind capture window, Credits, the tray icon) are still to be taken; see [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md) for the exact shots required.
 
 ## Build from source
 
