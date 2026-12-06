@@ -65,7 +65,7 @@ While clicking is on in the default Follow target, clicking follows your cursor 
 
 ## Screenshots
 
-Both captures below are from **v0.3.1** and are kept for reference; the current settings window (four pages, Advanced included) is not yet captured — see [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md) for the exact shots still required.
+Both captures below are from **v0.3.1** and are kept for reference; the current settings window (four pages, Advanced included, since v1.1.0) is not yet captured — see [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md) for the exact v1.1.0 shots still required.
 
 The tray menu (v0.3.1; since 0.4.0 it has six items, adding **Start with Windows**), with the current keybind and interval shown in brackets:
 
@@ -94,7 +94,7 @@ For example, after unpacking a `cargo package --offline` archive, an independent
 
 ```toml
 [dependencies]
-trayclick = { path = "../unpacked/trayclick-1.0.1" }
+trayclick = { path = "../unpacked/trayclick-1.1.0" }
 ```
 
 ```rust
