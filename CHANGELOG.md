@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-06
 
 - **Settings reorganized around the simple experience.** The first page (Clicking) now carries only the everyday controls — interval presets/custom value, mouse button, jitter, mode, target, auto-stop limits — plus the always-visible top bar (keybind, interval, Start/Stop). The automation rows (stop-only key, hotkey mode, delayed start, start-on-launch, fullscreen pause, foreground-app rule) moved to a new fourth page, **Advanced**; Action and Targeting are unchanged. The window title now reads "Settings".
 - **Profiles are real.** Save the current settings under a name (Settings → Advanced, or `--profile <name>` on a cold start) and load them again from the same page or via `trayclick.exe --profile <name>` in the running copy. Profiles live in `data\profiles\<name>.json` next to the exe.

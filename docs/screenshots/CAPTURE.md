@@ -1,6 +1,6 @@
 # Screenshot capture list
 
-README screenshots must be real captures from a run on SEAN's Windows machine. The two images currently in this folder (`tray-menu.png`, `set-interval.png`) are **v0.3.1 captures** and are labeled as such in the README — do not present them as current. Capture the following on the current release and replace/add them:
+README screenshots must be real captures from a run on SEAN's Windows machine. The two images currently in this folder (`tray-menu.png`, `set-interval.png`) are **v0.3.1 captures** and are labeled as such in the README — do not present them as current. Capture the following on **v1.1.0** and replace/add them:
 
 1. **tray-menu.png** (REPLACE) — the tray menu on the current version: six items (Pause/Resume, Set Keybind [F6], Set Interval [100 ms], Start with Windows, Credits, Exit), keybind and interval shown in brackets, taskbar tray area in frame.
 2. **settings-clicking.png** (NEW) — the settings window on its default **Clicking** page: top bar (hotkey, interval, Start/Stop), Auto-stop group, Click options group (presets, mouse button, jitter, mode), Cursor position group, footer page buttons.
