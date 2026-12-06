@@ -29,11 +29,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $body = Get-Content clippy.log -Raw
-          if (-not $body) { $body = '(clippy.log was empty)' }
+          $body = ''
+          if (Test-Path clippy.log) { $body = Get-Content clippy.log -Raw }
+          if (-not $body) { $body = '(no clippy.log was written)' }
           if ($body.Length -gt 60000) { $body = $body.Substring($body.Length - 60000) }
-          "``````" + "`n" + $body + "`n``````" | Out-File -Encoding utf8 body.txt
+          $fence = [char]96 + [char]96 + [char]96
+          ($fence + "`n" + $body + "`n" + $fence) | Out-File -Encoding utf8 body.txt
           gh pr comment 10 --body-file body.txt
+          Write-Output "comment exit: $LASTEXITCODE"
       - name: Test
         run: cargo test --locked
       - name: Build release
