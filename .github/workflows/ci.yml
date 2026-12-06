@@ -15,10 +15,25 @@ jobs:
           components: rustfmt, clippy
       - name: Format
         run: cargo fmt --all -- --check
-      # TEMP DIAGNOSTIC (revert before merge): emit diagnostics as check-run
-      # annotations so they are readable outside the job log.
+      # TEMP DIAGNOSTIC (revert before merge): capture clippy output and
+      # post it to the pull request, because job logs are not readable here.
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings --error-format=github
+        id: clippy
+        shell: pwsh
+        run: |
+          cargo clippy --all-targets -- -D warnings *>&1 | Tee-Object -FilePath clippy.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Post clippy output (TEMP)
+        if: failure()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $body = Get-Content clippy.log -Raw
+          if (-not $body) { $body = '(clippy.log was empty)' }
+          if ($body.Length -gt 60000) { $body = $body.Substring($body.Length - 60000) }
+          "``````" + "`n" + $body + "`n``````" | Out-File -Encoding utf8 body.txt
+          gh pr comment 10 --body-file body.txt
       - name: Test
         run: cargo test --locked
       - name: Build release
