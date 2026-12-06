@@ -231,6 +231,9 @@ pub(crate) static GATE_OPEN: AtomicBool = AtomicBool::new(true);
 pub(crate) static FG_RULE: AtomicBool = AtomicBool::new(false);
 pub(crate) static FG_EXE: OnceLock<Mutex<String>> = OnceLock::new();
 pub(crate) static FS_PAUSE: AtomicBool = AtomicBool::new(false);
+/// Check GitHub for a newer release at launch (the only network
+/// use); persisted as `check_updates`, default on.
+pub(crate) static CHECK_UPDATES: AtomicBool = AtomicBool::new(true);
 /// When a delayed start fires (one-shot, never persisted).
 pub(crate) static DELAY_END: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 /// A profile name forwarded by a CLI launch. Profiles land in

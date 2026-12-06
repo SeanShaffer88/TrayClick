@@ -83,6 +83,7 @@ mod core_tests {
     #[test]
     fn config_round_trip() {
         let cfg = Config {
+            check_updates: false,
             keybind_vk: 0x77, // F8
             interval_ms: 250,
             button: ClickButton::Right,
@@ -142,6 +143,16 @@ mod core_tests {
         };
         let json = cfg.to_json();
         assert_eq!(Config::from_json(&json), Some(cfg));
+    }
+
+    #[test]
+    fn config_without_check_updates_defaults_to_on() {
+        // Older config files have no check_updates field; they keep
+        // the launch-time check until the user turns it off.
+        let cfg = Config::from_json("{\"keybind_vk\": 117}").unwrap();
+        assert!(cfg.check_updates);
+        let cfg = Config::from_json("{\"keybind_vk\": 117, \"check_updates\": false}").unwrap();
+        assert!(!cfg.check_updates);
     }
 
     #[test]

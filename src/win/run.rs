@@ -142,6 +142,7 @@ pub fn run() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = cfg.fg_exe.clone();
     FS_PAUSE.store(cfg.fs_pause, Ordering::SeqCst);
+    CHECK_UPDATES.store(cfg.check_updates, Ordering::SeqCst);
     LIMIT_CLICKS.store(cfg.limit_clicks, Ordering::SeqCst);
     LIMIT_SECONDS.store(cfg.limit_seconds, Ordering::SeqCst);
     START_ON_LAUNCH.store(cfg.start_on_launch, Ordering::SeqCst);

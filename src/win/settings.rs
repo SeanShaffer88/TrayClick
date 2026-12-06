@@ -114,6 +114,7 @@ pub(crate) unsafe extern "system" fn interval_wndproc(
                 ID_IV_HOTKEY => apply_hotkey(hwnd),
                 ID_IV_DELAY => apply_delay(hwnd),
                 ID_IV_FS => apply_fs(hwnd),
+                ID_IV_UPDATE => apply_update(hwnd),
                 ID_IV_FG => apply_fg(hwnd),
                 ID_IV_FG_PICK => apply_fg_pick(hwnd),
                 ID_IV_ACTION => apply_action(hwnd),
@@ -263,6 +264,14 @@ pub(crate) fn delay_caption() -> String {
             format!("Starts in ~{} min (cancel)", (secs / 60).max(1))
         }
         None => "Start timer".to_string(),
+    }
+}
+
+pub(crate) fn update_caption() -> &'static str {
+    if CHECK_UPDATES.load(Ordering::SeqCst) {
+        "Check for updates at launch: On"
+    } else {
+        "Check for updates at launch: Off"
     }
 }
 
@@ -480,6 +489,10 @@ pub(crate) fn relabel_interval_controls(hwnd: HWND) {
         if let Ok(db) = GetDlgItem(Some(hwnd), ID_IV_DELAY as i32) {
             let t = wide(&delay_caption());
             let _ = SetWindowTextW(db, PCWSTR(t.as_ptr()));
+        }
+        if let Ok(ub) = GetDlgItem(Some(hwnd), ID_IV_UPDATE as i32) {
+            let t = wide(update_caption());
+            let _ = SetWindowTextW(ub, PCWSTR(t.as_ptr()));
         }
         if let Ok(fb) = GetDlgItem(Some(hwnd), ID_IV_FS as i32) {
             let t = wide(&fs_caption());
@@ -705,6 +718,15 @@ pub(crate) fn apply_delay(hwnd: HWND) {
                 let _ = SetFocus(Some(hwnd));
             }
         }
+    }
+}
+
+pub(crate) fn apply_update(hwnd: HWND) {
+    CHECK_UPDATES.fetch_not(Ordering::SeqCst);
+    save_config(current_config());
+    relabel_interval_controls(hwnd);
+    unsafe {
+        let _ = SetFocus(Some(hwnd));
     }
 }
 
@@ -1805,6 +1827,20 @@ pub fn open_interval_window(parent: HWND) {
             18,
             ID_IV_FG_LABEL,
         );
+        // Group: App behaviour (Advanced page).
+        let _ = child_p(3, w!("BUTTON"), "App", group_style, 16, 262, 392, 64, 0);
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            update_caption(),
+            btn_style,
+            32,
+            288,
+            360,
+            28,
+            ID_IV_UPDATE,
+        );
+
         // ----- Page 1: Action -----
         let _ = child_p(
             1,

@@ -140,6 +140,10 @@ pub struct Config {
     pub fg_exe: String,
     /// Pause cycles while a fullscreen window is in the foreground.
     pub fs_pause: bool,
+    /// Check GitHub for a newer release at launch (the program's only
+    /// network use). Added later; absent in older files, defaults to
+    /// true so existing users keep the check until they opt out.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -197,6 +201,7 @@ impl Default for Config {
             fg_rule: false,
             fg_exe: String::new(),
             fs_pause: false,
+            check_updates: true,
         }
     }
 }
@@ -310,7 +315,7 @@ impl Config {
     /// Serialize as a small hand-rolled JSON object (no dependencies).
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"keybind_vk\": {},\n  \"interval_ms\": {},\n  \"button\": \"{}\",\n  \"jitter\": {},\n  \"mode\": \"{}\",\n  \"lock_position\": {},\n  \"limit_clicks\": {},\n  \"limit_seconds\": {},\n  \"start_on_launch\": {},\n  \"action\": \"{}\",\n  \"burst_clicks\": {},\n  \"burst_gap_ms\": {},\n  \"press_ms\": {},\n  \"alternate\": {},\n  \"scroll_amount\": {},\n  \"repeat_vk\": {},\n  \"drag_ax\": {},\n  \"drag_ay\": {},\n  \"drag_bx\": {},\n  \"drag_by\": {},\n  \"drag_set\": {},\n  \"random_interval\": {},\n  \"interval_max_ms\": {},\n  \"ramp\": {},\n  \"ramp_to_ms\": {},\n  \"ramp_seconds\": {},\n  \"target\": \"{}\",\n  \"lock_x\": {},\n  \"lock_y\": {},\n  \"lock_set\": {},\n  \"lock_rel\": {},\n  \"lock_rx\": {},\n  \"lock_ry\": {},\n  \"seq_count\": {},\n  \"seq_x1\": {},\n  \"seq_y1\": {},\n  \"seq_x2\": {},\n  \"seq_y2\": {},\n  \"seq_x3\": {},\n  \"seq_y3\": {},\n  \"seq_x4\": {},\n  \"seq_y4\": {},\n  \"slot1_x\": {},\n  \"slot1_y\": {},\n  \"slot1_set\": {},\n  \"slot1_name\": \"{}\",\n  \"slot2_x\": {},\n  \"slot2_y\": {},\n  \"slot2_set\": {},\n  \"slot2_name\": \"{}\",\n  \"slot3_x\": {},\n  \"slot3_y\": {},\n  \"slot3_set\": {},\n  \"slot3_name\": \"{}\",\n  \"offset_x\": {},\n  \"offset_y\": {},\n  \"pixel_check\": {},\n  \"pixel_set\": {},\n  \"pixel_rgb\": {},\n  \"pixel_tol\": {},\n  \"region_guard\": {},\n  \"stop_vk\": {},\n  \"hotkey_mode\": {},\n  \"fg_rule\": {},\n  \"fg_exe\": \"{}\",\n  \"fs_pause\": {}\n}}\n",
+            "{{\n  \"keybind_vk\": {},\n  \"interval_ms\": {},\n  \"button\": \"{}\",\n  \"jitter\": {},\n  \"mode\": \"{}\",\n  \"lock_position\": {},\n  \"limit_clicks\": {},\n  \"limit_seconds\": {},\n  \"start_on_launch\": {},\n  \"action\": \"{}\",\n  \"burst_clicks\": {},\n  \"burst_gap_ms\": {},\n  \"press_ms\": {},\n  \"alternate\": {},\n  \"scroll_amount\": {},\n  \"repeat_vk\": {},\n  \"drag_ax\": {},\n  \"drag_ay\": {},\n  \"drag_bx\": {},\n  \"drag_by\": {},\n  \"drag_set\": {},\n  \"random_interval\": {},\n  \"interval_max_ms\": {},\n  \"ramp\": {},\n  \"ramp_to_ms\": {},\n  \"ramp_seconds\": {},\n  \"target\": \"{}\",\n  \"lock_x\": {},\n  \"lock_y\": {},\n  \"lock_set\": {},\n  \"lock_rel\": {},\n  \"lock_rx\": {},\n  \"lock_ry\": {},\n  \"seq_count\": {},\n  \"seq_x1\": {},\n  \"seq_y1\": {},\n  \"seq_x2\": {},\n  \"seq_y2\": {},\n  \"seq_x3\": {},\n  \"seq_y3\": {},\n  \"seq_x4\": {},\n  \"seq_y4\": {},\n  \"slot1_x\": {},\n  \"slot1_y\": {},\n  \"slot1_set\": {},\n  \"slot1_name\": \"{}\",\n  \"slot2_x\": {},\n  \"slot2_y\": {},\n  \"slot2_set\": {},\n  \"slot2_name\": \"{}\",\n  \"slot3_x\": {},\n  \"slot3_y\": {},\n  \"slot3_set\": {},\n  \"slot3_name\": \"{}\",\n  \"offset_x\": {},\n  \"offset_y\": {},\n  \"pixel_check\": {},\n  \"pixel_set\": {},\n  \"pixel_rgb\": {},\n  \"pixel_tol\": {},\n  \"region_guard\": {},\n  \"stop_vk\": {},\n  \"hotkey_mode\": {},\n  \"fg_rule\": {},\n  \"fg_exe\": \"{}\",\n  \"fs_pause\": {},\n  \"check_updates\": {}\n}}\n",
             self.keybind_vk,
             self.interval_ms,
             self.button.as_str(),
@@ -376,7 +381,8 @@ impl Config {
             self.hotkey_mode,
             self.fg_rule,
             self.fg_exe,
-            self.fs_pause
+            self.fs_pause,
+            self.check_updates
         )
     }
 
@@ -551,6 +557,7 @@ impl Config {
             None => String::new(),
         };
         let fs_pause = opt_bool(text, "\"fs_pause\"")?;
+        let check_updates = opt_bool_or(text, "\"check_updates\"", true)?;
         Some(Self {
             keybind_vk: vk,
             interval_ms,
@@ -604,6 +611,7 @@ impl Config {
             fg_rule,
             fg_exe,
             fs_pause,
+            check_updates,
         })
     }
 }
@@ -653,13 +661,20 @@ pub(crate) fn opt_i32(text: &str, key: &str, default: i32) -> Option<i32> {
 /// Read an optional boolean field: absent → `Some(false)`, present
 /// and valid → its value, present but garbled → `None`.
 pub(crate) fn opt_bool(text: &str, key: &str) -> Option<bool> {
+    opt_bool_or(text, key, false)
+}
+
+/// Read an optional boolean field with an explicit default for the
+/// absent case (most booleans default to false; `check_updates`
+/// defaults to true).
+pub(crate) fn opt_bool_or(text: &str, key: &str, default: bool) -> Option<bool> {
     match json_bool(text, key) {
         Some(b) => Some(b),
         None => {
             if text.contains(key) {
                 None
             } else {
-                Some(false)
+                Some(default)
             }
         }
     }

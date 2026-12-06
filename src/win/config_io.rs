@@ -148,6 +148,7 @@ pub(crate) fn current_config() -> Config {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone(),
         fs_pause: FS_PAUSE.load(Ordering::SeqCst),
+        check_updates: CHECK_UPDATES.load(Ordering::SeqCst),
     }
 }
 
