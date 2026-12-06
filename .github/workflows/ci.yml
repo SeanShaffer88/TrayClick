@@ -15,8 +15,10 @@ jobs:
           components: rustfmt, clippy
       - name: Format
         run: cargo fmt --all -- --check
+      # TEMP DIAGNOSTIC (revert before merge): emit diagnostics as check-run
+      # annotations so they are readable outside the job log.
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --message-format=json -- -D warnings --error-format=github
       - name: Test
         run: cargo test --locked
       - name: Build release
