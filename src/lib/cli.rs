@@ -36,7 +36,8 @@ pub enum CliCommand {
 /// Maintenance commands win over control commands when both appear.
 /// Otherwise the first recognised control flag wins; `--profile`
 /// takes the following argument as the profile name (validated with
-/// the slot-name charset — profile names follow the same rules).
+/// the slot-name charset — profile names follow the same rules) and
+/// loads that named profile in the running copy.
 /// Unrecognised arguments are ignored, and plain launches return
 /// `None` as the command.
 pub fn parse_cli_full(args: &[String]) -> (Option<CliCommand>, CliOptions) {
@@ -172,7 +173,7 @@ running, --start/--toggle launch the app already clicking):
   --start            Start clicking
   --stop             Stop clicking
   --toggle           Toggle clicking
-  --profile <name>   Send a profile name to the running copy
+  --profile <name>   Load the named profile in the running copy
 
 Maintenance commands (act locally and exit):
   --help             Show this text

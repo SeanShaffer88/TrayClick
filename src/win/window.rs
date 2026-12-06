@@ -1,3 +1,5 @@
+use trayclick::sanitize_slot_name;
+
 use super::*;
 
 // ---------- main (hidden) window ----------
@@ -104,7 +106,36 @@ pub(crate) unsafe extern "system" fn wndproc(
                 if !name.trim().is_empty() {
                     *pending_profile()
                         .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = name;
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = name.clone();
+                    match apply_profile(&name) {
+                        Ok(()) => {
+                            let t = wide(&format!(
+                                "Profile \"{}\" loaded.",
+                                sanitize_slot_name(&name)
+                            ));
+                            let title = wide("TrayClick — Profile");
+                            MessageBoxW(
+                                Some(hwnd),
+                                PCWSTR(t.as_ptr()),
+                                PCWSTR(title.as_ptr()),
+                                MB_OK | MB_ICONINFORMATION,
+                            );
+                        }
+                        Err(e) => {
+                            let t = wide(&e);
+                            let title = wide("TrayClick — Profile");
+                            MessageBoxW(
+                                Some(hwnd),
+                                PCWSTR(t.as_ptr()),
+                                PCWSTR(title.as_ptr()),
+                                MB_OK | MB_ICONWARNING,
+                            );
+                        }
+                    }
+                    let raw = INTERVAL_HWND.load(Ordering::SeqCst);
+                    if raw != 0 {
+                        relabel_interval_controls(HWND(raw as isize as *mut std::ffi::c_void));
+                    }
                 }
             }
             LRESULT(1)

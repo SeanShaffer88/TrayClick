@@ -58,7 +58,7 @@
 //! begins a run in N minutes; a run gate pauses cycles while the
 //! chosen foreground app is not in front, or while a fullscreen
 //! window is; and a second launch can forward --start, --stop,
-//! --toggle, or --profile <name> to the running instance instead of
+//! --toggle, or --profile <name> to load a named profile in the running instance instead of
 //! starting a copy.
 //!
 //! The 0.10.0 work is conformance, not features: settings moved

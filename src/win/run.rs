@@ -103,66 +103,14 @@ pub fn run() {
     let _instance_mutex = instance_mutex;
 
     let cfg = load_config();
-    KEYBIND_VK.store(cfg.keybind_vk, Ordering::SeqCst);
-    INTERVAL_MS.store(cfg.interval_ms, Ordering::SeqCst);
-    BUTTON.store(button_u32(cfg.button), Ordering::SeqCst);
-    JITTER_ON.store(cfg.jitter, Ordering::SeqCst);
-    MODE.store(mode_u32(cfg.mode), Ordering::SeqCst);
-    TARGET_MODE.store(target_u32(cfg.target), Ordering::SeqCst);
-    LOCK_X.store(cfg.lock_x, Ordering::SeqCst);
-    LOCK_Y.store(cfg.lock_y, Ordering::SeqCst);
-    LOCK_SET.store(cfg.lock_set, Ordering::SeqCst);
-    LOCK_REL.store(cfg.lock_rel, Ordering::SeqCst);
-    LOCK_RX.store(cfg.lock_rx, Ordering::SeqCst);
-    LOCK_RY.store(cfg.lock_ry, Ordering::SeqCst);
-    SEQ_COUNT.store(cfg.seq_count, Ordering::SeqCst);
-    for i in 0..4 {
-        SEQ_X[i].store(cfg.seq_x[i], Ordering::SeqCst);
-        SEQ_Y[i].store(cfg.seq_y[i], Ordering::SeqCst);
+    apply_config(&cfg);
+    {
+        let name =
+            std::mem::take(&mut *pending_profile().lock().unwrap_or_else(|p| p.into_inner()));
+        if !name.trim().is_empty() {
+            let _ = apply_profile(&name);
+        }
     }
-    for i in 0..3 {
-        SLOT_X[i].store(cfg.slot_x[i], Ordering::SeqCst);
-        SLOT_Y[i].store(cfg.slot_y[i], Ordering::SeqCst);
-        SLOT_SET[i].store(cfg.slot_set[i], Ordering::SeqCst);
-    }
-    *slot_names()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = cfg.slot_names.clone();
-    OFFSET_X.store(cfg.offset_x, Ordering::SeqCst);
-    OFFSET_Y.store(cfg.offset_y, Ordering::SeqCst);
-    PIXEL_CHECK.store(cfg.pixel_check, Ordering::SeqCst);
-    PIXEL_SET.store(cfg.pixel_set, Ordering::SeqCst);
-    PIXEL_RGB.store(cfg.pixel_rgb, Ordering::SeqCst);
-    PIXEL_TOL.store(cfg.pixel_tol, Ordering::SeqCst);
-    REGION_GUARD.store(cfg.region_guard, Ordering::SeqCst);
-    STOP_VK.store(cfg.stop_vk, Ordering::SeqCst);
-    HOTKEY_MODE.store(cfg.hotkey_mode, Ordering::SeqCst);
-    FG_RULE.store(cfg.fg_rule, Ordering::SeqCst);
-    *fg_exe()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = cfg.fg_exe.clone();
-    FS_PAUSE.store(cfg.fs_pause, Ordering::SeqCst);
-    CHECK_UPDATES.store(cfg.check_updates, Ordering::SeqCst);
-    LIMIT_CLICKS.store(cfg.limit_clicks, Ordering::SeqCst);
-    LIMIT_SECONDS.store(cfg.limit_seconds, Ordering::SeqCst);
-    START_ON_LAUNCH.store(cfg.start_on_launch, Ordering::SeqCst);
-    ACTION.store(action_u32(cfg.action), Ordering::SeqCst);
-    BURST_CLICKS.store(cfg.burst_clicks, Ordering::SeqCst);
-    BURST_GAP_MS.store(cfg.burst_gap_ms, Ordering::SeqCst);
-    PRESS_MS.store(cfg.press_ms, Ordering::SeqCst);
-    ALTERNATE.store(cfg.alternate, Ordering::SeqCst);
-    SCROLL_AMT.store(cfg.scroll_amount, Ordering::SeqCst);
-    REPEAT_VK.store(cfg.repeat_vk, Ordering::SeqCst);
-    DRAG_AX.store(cfg.drag_ax, Ordering::SeqCst);
-    DRAG_AY.store(cfg.drag_ay, Ordering::SeqCst);
-    DRAG_BX.store(cfg.drag_bx, Ordering::SeqCst);
-    DRAG_BY.store(cfg.drag_by, Ordering::SeqCst);
-    DRAG_SET.store(cfg.drag_set, Ordering::SeqCst);
-    RANDOM_ON.store(cfg.random_interval, Ordering::SeqCst);
-    INTERVAL_MAX_MS.store(cfg.interval_max_ms, Ordering::SeqCst);
-    RAMP_ON.store(cfg.ramp, Ordering::SeqCst);
-    RAMP_TO_MS.store(cfg.ramp_to_ms, Ordering::SeqCst);
-    RAMP_SECONDS.store(cfg.ramp_seconds, Ordering::SeqCst);
     if cfg.start_on_launch && cfg.mode == ClickMode::Click {
         lock_engine().clicking = true;
         on_run_started();

@@ -115,6 +115,8 @@ pub(crate) unsafe extern "system" fn interval_wndproc(
                 ID_IV_DELAY => apply_delay(hwnd),
                 ID_IV_FS => apply_fs(hwnd),
                 ID_IV_UPDATE => apply_update(hwnd),
+                ID_IV_PROF_SAVE => apply_prof_save(hwnd),
+                ID_IV_PROF_LOAD => apply_prof_load(hwnd),
                 ID_IV_FG => apply_fg(hwnd),
                 ID_IV_FG_PICK => apply_fg_pick(hwnd),
                 ID_IV_ACTION => apply_action(hwnd),
@@ -727,6 +729,38 @@ pub(crate) fn apply_update(hwnd: HWND) {
     relabel_interval_controls(hwnd);
     unsafe {
         let _ = SetFocus(Some(hwnd));
+    }
+}
+
+/// Save the current settings under the name in the profile box.
+pub(crate) fn apply_prof_save(hwnd: HWND) {
+    let name = sanitize_slot_name(&read_edit_text(hwnd, ID_IV_PROF_NAME));
+    match save_profile(&name) {
+        Some(_) if !name.is_empty() => unsafe {
+            if let Ok(edit) = GetDlgItem(Some(hwnd), ID_IV_PROF_NAME as i32) {
+                let t = wide(&name);
+                let _ = SetWindowTextW(edit, PCWSTR(t.as_ptr()));
+            }
+            let _ = SetFocus(Some(hwnd));
+        },
+        _ => warn(
+            hwnd,
+            "Enter a profile name (letters, numbers, spaces) to save under.",
+        ),
+    }
+}
+
+/// Load the profile named in the profile box into the live settings.
+pub(crate) fn apply_prof_load(hwnd: HWND) {
+    let name = sanitize_slot_name(&read_edit_text(hwnd, ID_IV_PROF_NAME));
+    match apply_profile(&name) {
+        Ok(()) => {
+            relabel_interval_controls(hwnd);
+            unsafe {
+                let _ = SetFocus(Some(hwnd));
+            }
+        }
+        Err(e) => warn(hwnd, &e),
     }
 }
 
@@ -1839,6 +1873,40 @@ pub fn open_interval_window(parent: HWND) {
             360,
             28,
             ID_IV_UPDATE,
+        );
+        let _ = child_p(3, w!("STATIC"), "Profile:", label_style, 32, 328, 52, 18, 0);
+        let _ = child_p(
+            3,
+            w!("EDIT"),
+            "",
+            edit_text_style,
+            88,
+            322,
+            140,
+            28,
+            ID_IV_PROF_NAME,
+        );
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            "Save",
+            btn_style,
+            236,
+            322,
+            64,
+            28,
+            ID_IV_PROF_SAVE,
+        );
+        let _ = child_p(
+            3,
+            w!("BUTTON"),
+            "Load",
+            btn_style,
+            308,
+            322,
+            64,
+            28,
+            ID_IV_PROF_LOAD,
         );
 
         // ----- Page 1: Action -----
