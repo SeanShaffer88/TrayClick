@@ -1001,10 +1001,7 @@ pub fn parse_cli_full(args: &[String]) -> (Option<CliCommand>, CliOptions) {
                 // Same rule as `validate_cli`: a modifier is never a
                 // profile name (`--profile --json` must not become a
                 // profile called "--json").
-                if !name.starts_with("--")
-                    && is_valid_slot_name(name)
-                    && !name.trim().is_empty()
-                {
+                if !name.starts_with("--") && is_valid_slot_name(name) && !name.trim().is_empty() {
                     return (Some(CliCommand::Profile(name.clone())), opts);
                 }
                 return (None, opts);

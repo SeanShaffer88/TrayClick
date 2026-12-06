@@ -7,27 +7,27 @@
 //! is reached through `use super::*`.
 
 use std::ffi::c_void;
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use trayclick::{
-    ClickAction, ClickButton, ClickMode, MAX_INTERVAL_MS, MIN_INTERVAL_MS, TargetMode,
-    VK_ESCAPE_CODE, is_valid_burst_clicks, is_valid_burst_gap, is_valid_delay_minutes,
-    is_valid_interval, is_valid_keybind, is_valid_limit, is_valid_limit_seconds, is_valid_offset,
-    is_valid_pixel_tol, is_valid_press_ms, is_valid_ramp_seconds, is_valid_repeat_key,
-    is_valid_scroll_amount, key_name, other_monitor_centre, sanitize_slot_name,
+    is_valid_burst_clicks, is_valid_burst_gap, is_valid_delay_minutes, is_valid_interval,
+    is_valid_keybind, is_valid_limit, is_valid_limit_seconds, is_valid_offset, is_valid_pixel_tol,
+    is_valid_press_ms, is_valid_ramp_seconds, is_valid_repeat_key, is_valid_scroll_amount,
+    key_name, other_monitor_centre, sanitize_slot_name, ClickAction, ClickButton, ClickMode,
+    TargetMode, MAX_INTERVAL_MS, MIN_INTERVAL_MS, VK_ESCAPE_CODE,
 };
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DrawTextW, EnumDisplayMonitors,
-    FillRect, FrameRect, HDC, HMONITOR, InvalidateRect, SetBkColor, SetBkMode, SetTextColor,
+    CreateSolidBrush, DrawTextW, EnumDisplayMonitors, FillRect, FrameRect, InvalidateRect,
+    SetBkColor, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, HMONITOR,
     TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows::core::{PCWSTR, w};
 
 use super::*;
 
@@ -625,8 +625,7 @@ fn lock_other_monitor(hwnd: HWND) {
             relabel_interval_controls(hwnd);
         }
         None => unsafe {
-            let text =
-                wide("Only one monitor was found, so there is no other monitor to lock to.");
+            let text = wide("Only one monitor was found, so there is no other monitor to lock to.");
             let title = wide("TrayClick — Set Interval");
             MessageBoxW(
                 Some(hwnd),
@@ -1471,9 +1470,8 @@ fn apply_timing(hwnd: HWND) {
             let _ = SetFocus(Some(hwnd));
         }
     } else {
-        let text = wide(
-            "Max and Ramp-to: 0 (unset) or 1 to 60000 ms. Ramp duration: 1 to 86400 seconds.",
-        );
+        let text =
+            wide("Max and Ramp-to: 0 (unset) or 1 to 60000 ms. Ramp duration: 1 to 86400 seconds.");
         let title = wide("TrayClick — Set Interval");
         unsafe {
             MessageBoxW(
@@ -1695,8 +1693,8 @@ fn apply_tol(hwnd: HWND) {
 fn apply_offset(hwnd: HWND) {
     let x = read_edit_i32(hwnd, ID_IV_OFF_X_EDIT);
     let y = read_edit_i32(hwnd, ID_IV_OFF_Y_EDIT);
-    let valid = matches!(x, Some(v) if is_valid_offset(v))
-        && matches!(y, Some(v) if is_valid_offset(v));
+    let valid =
+        matches!(x, Some(v) if is_valid_offset(v)) && matches!(y, Some(v) if is_valid_offset(v));
     if valid {
         OFFSET_X.store(x.unwrap_or_default(), Ordering::SeqCst);
         OFFSET_Y.store(y.unwrap_or_default(), Ordering::SeqCst);

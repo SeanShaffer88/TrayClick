@@ -107,12 +107,12 @@ mod win {
 
     use trayclick::{
         absolute_coord, auto_stop_reached, choose_config_file, colour_matches, effective_button,
-        format_count, ico_image_for_size, in_failsafe_corner, is_extended_key, jittered_interval_ms,
-        key_name, next_click_deadline, parse_cli_full, perform_press, ramped_interval_ms,
-        rect_is_fullscreen, region_changed, validate_cli, wait_for_action, ActionClock, ActionInput,
-        ActionRun, CliCommand, CliOptions, ClickAction, ClickButton, ClickMode, Config,
-        ConfigChoice, Engine, InputOwner, KeyPressDetector, KeyReleaseDetector, PressBatch,
-        TargetMode, DEFAULT_PIXEL_TOL, MAX_SLOT_NAME, USAGE,
+        format_count, ico_image_for_size, in_failsafe_corner, is_extended_key,
+        jittered_interval_ms, key_name, next_click_deadline, parse_cli_full, perform_press,
+        ramped_interval_ms, rect_is_fullscreen, region_changed, validate_cli, wait_for_action,
+        ActionClock, ActionInput, ActionRun, CliCommand, CliOptions, ClickAction, ClickButton,
+        ClickMode, Config, ConfigChoice, Engine, InputOwner, KeyPressDetector, KeyReleaseDetector,
+        PressBatch, TargetMode, DEFAULT_PIXEL_TOL, MAX_SLOT_NAME, USAGE,
     };
 
     use windows::core::{w, PCWSTR, PWSTR};
@@ -121,8 +121,8 @@ mod win {
         ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
-        CreateSolidBrush, GetDC, GetMonitorInfoW, GetPixel, MonitorFromWindow, MONITORINFO,
-        MONITOR_DEFAULTTONEAREST, HBRUSH, HDC,
+        CreateSolidBrush, GetDC, GetMonitorInfoW, GetPixel, MonitorFromWindow, HBRUSH, HDC,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
     use windows::Win32::System::Console::{
         AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
