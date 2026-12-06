@@ -5,10 +5,6 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
-  pull-requests: write
-
 jobs:
   build:
     runs-on: windows-latest
@@ -19,28 +15,8 @@ jobs:
           components: rustfmt, clippy
       - name: Format
         run: cargo fmt --all -- --check
-      # TEMP DIAGNOSTIC (revert before merge): capture clippy output and
-      # post it to the pull request, because job logs are not readable here.
       - name: Clippy
-        id: clippy
-        shell: pwsh
-        run: |
-          cargo clippy --all-targets -- -D warnings *>&1 | Tee-Object -FilePath clippy.log
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Post clippy output (TEMP)
-        if: failure()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $body = ''
-          if (Test-Path clippy.log) { $body = Get-Content clippy.log -Raw }
-          if (-not $body) { $body = '(no clippy.log was written)' }
-          if ($body.Length -gt 60000) { $body = $body.Substring($body.Length - 60000) }
-          $fence = [char]96 + [char]96 + [char]96
-          ($fence + "`n" + $body + "`n" + $fence) | Out-File -Encoding utf8 body.txt
-          gh pr comment 10 --body-file body.txt
-          Write-Output "comment exit: $LASTEXITCODE"
+        run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
       - name: Build release
