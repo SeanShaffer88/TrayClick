@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.4 - 2026-12-06
+
+- Settings files are validated field by field: a field that is present but not the value it should be rejects the whole file (TrayClick then starts from defaults), instead of quietly falling back to a default mid-file. Absent fields still default, so every older config still loads. A number that merely starts with digits (`12abc`, `1.5`) now counts as invalid too, as does a file that is not one JSON object.
+- The update prompt only ever opens this project's own HTTPS release page. A reply naming any other host, or any other protocol (`file:`, `ms-msdt:`, …), is ignored like an error reply.
+- `--profile --json` is rejected as a missing name instead of being read as a profile called "--json" (the binary already refused it; the parser now agrees).
+- A forwarded `--profile` name is length-checked before it is read, so a malformed window message cannot ask TrayClick to copy an arbitrary amount of memory.
+- CLI commands are forwarded only when this process is genuinely a second instance (it does not hold the single-instance mutex), so a window that merely reuses the class name is never handed a command.
+- The pixel check and region guard reuse one screen device context instead of taking and releasing one per cycle; sampling costs less at fast intervals, with identical results.
+- The settings windows and the update prompt moved to `src/win/settings.rs` and `src/win/update.rs` (behaviour unchanged); `src/main.rs` keeps the tray, worker threads, config and CLI.
+
 ## 1.0.3 - 2026-11-28
 
 - Check whether TrayClick is open without starting it, and capture replies in scripts.

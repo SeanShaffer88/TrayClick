@@ -39,13 +39,14 @@ jobs:
           $package = @($metadata.packages | Where-Object { $_.name -eq 'trayclick' -and $_.manifest_path -eq (Join-Path $PWD 'Cargo.toml') })
           if ($package.Count -ne 1) { throw 'Expected one root trayclick package' }
           $ver = $package[0].version
-          if ($ver -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or $ver -cne '1.0.3') { throw 'Expected canonical package version 1.0.3' }
+          # Cargo.toml is the only place the version is written; this checks its shape, not its value.
+          if ($ver -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw "Package version is not canonical semver: $ver" }
           $tag = "v$ver"
           $head = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw "git HEAD failed: $LASTEXITCODE" }
           if ($head -cne $env:EVENT_SHA) { throw 'HEAD differs from event commit' }
           if ($env:EVENT_NAME -ceq 'workflow_dispatch') {
-            if ($env:EVENT_REF -cne 'refs/heads/release/audit-1.0.3') { throw 'Candidate branch mismatch' }
+            if ($env:EVENT_REF -cnotmatch '^refs/heads/release/[A-Za-z0-9._-]+$') { throw 'Candidate branch mismatch' }
           } elseif ($env:EVENT_NAME -ceq 'push') {
             if ($env:EVENT_REF -cne "refs/tags/$tag") { throw 'Tag/version mismatch' }
             $tagCommit = git rev-parse --verify "refs/tags/$tag^{commit}"
@@ -126,11 +127,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: TrayClick-v1.0.3-x64-candidate
+          name: TrayClick-${{ steps.identity.outputs.tag }}-x64-candidate
           if-no-files-found: error
           path: |
-            dist/TrayClick-v1.0.3-x64-Setup.exe
-            dist/TrayClick-v1.0.3-x64-Portable.zip
+            dist/TrayClick-${{ steps.identity.outputs.tag }}-x64-Setup.exe
+            dist/TrayClick-${{ steps.identity.outputs.tag }}-x64-Portable.zip
             dist/SHA256SUMS.txt
       - name: Attach to draft release
         if: github.event_name == 'push'
@@ -139,6 +140,6 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: |
-            dist/TrayClick-v1.0.3-x64-Setup.exe
-            dist/TrayClick-v1.0.3-x64-Portable.zip
+            dist/TrayClick-${{ steps.identity.outputs.tag }}-x64-Setup.exe
+            dist/TrayClick-${{ steps.identity.outputs.tag }}-x64-Portable.zip
             dist/SHA256SUMS.txt
