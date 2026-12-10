@@ -2,20 +2,13 @@
 
 Repeat clicks, scrolling, or key presses with a Windows tray tool and a stop shortcut.
 
+**On this page:** [Start here](#start-here) · [Screenshots](#app-preview) · [Guide](#help-and-reference) · [Changelog](CHANGELOG.md)
+
+## Start here
+
 Choose the installer or portable ZIP. Check the stop shortcut and try it with a short limit first.
 
 [Downloads](https://github.com/SeanShaffer88/TrayClick/releases)
-
-<details>
-<summary>Full guide and reference</summary>
-
-## TL;DR
-
-A small Windows tray auto clicker. TrayClick sits in the notification area with no main window. Press the keybind (default **F6**) and it clicks at your cursor at the set interval (default **100 ms**), indefinitely, until you press the keybind again. Right-click the tray icon for a menu with exactly six options: **Pause/Resume**, **Set Keybind**, **Set Interval**, **Start with Windows**, **Credits**, and **Exit**; left-click it to open the settings window. The everyday controls (keybind, interval, mouse button, mode, target, Start/Stop) are on the first settings page; the power features sit on the pages behind it.
-
-- Windows 10 or later, x64
-- One small executable (installer or portable); the keybind and interval are all you have to set
-- The keybind and interval you pick are remembered between runs (`data\config.json` next to the exe)
 
 ## Download
 
@@ -25,6 +18,30 @@ The latest release is [v1.1.0](https://github.com/SeanShaffer88/TrayClick/releas
 - **Portable zip** — `TrayClick-v<version>-x64-Portable.zip`: `trayclick.exe`, the README, the license, and a short portable note. No install — unzip, run the exe from anywhere.
 
 The builds are unsigned, so Windows SmartScreen may warn on first run: "More info" → "Run anyway".
+
+## App preview
+
+![TrayClick clicking settings](docs/screenshots/settings-clicking.jpg)
+
+<details>
+<summary>More screenshots</summary>
+
+![TrayClick: tray menu](docs/screenshots/tray-menu.jpg)
+
+</details>
+
+## Help and reference
+
+<details>
+<summary>Usage and troubleshooting</summary>
+
+## TL;DR
+
+A small Windows tray auto clicker. TrayClick sits in the notification area with no main window. Press the keybind (default **F6**) and it clicks at your cursor at the set interval (default **100 ms**), indefinitely, until you press the keybind again. Right-click the tray icon for a menu with exactly six options: **Pause/Resume**, **Set Keybind**, **Set Interval**, **Start with Windows**, **Credits**, and **Exit**; left-click it to open the settings window. The everyday controls (keybind, interval, mouse button, mode, target, Start/Stop) are on the first settings page; the power features sit on the pages behind it.
+
+- Windows 10 or later, x64
+- One small executable (installer or portable); the keybind and interval are all you have to set
+- The keybind and interval you pick are remembered between runs (`data\config.json` next to the exe)
 
 ## How to use
 
@@ -84,15 +101,6 @@ The settings window on its default **Clicking** page (captured on v1.1.0): the t
 
 More captures (the Advanced page, the keybind capture window, Credits, the tray icon) are still to be taken; see [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md) for the exact shots required.
 
-## Build from source
-
-```powershell
-cargo build --release
-cargo test
-```
-
-Requires a current stable Rust toolchain on Windows. The icon in `assets/icon.ico` is embedded as a Windows resource at build time; regenerate it with `python3 assets/make_icon.py` (needs Pillow).
-
 ## Reusing the core
 
 The `trayclick` library (`src/lib.rs`, split into the modules under `src/lib/`) contains state, configuration formatting, timing and input-ownership policies. The Windows application (`src/main.rs` and the modules under `src/win/`) provides input, UI, persistence and registry adapters. Keeping this cohesive core in one library avoids additional packages and dependency cycles.
@@ -124,6 +132,20 @@ The package includes the original TrayClick source by Sean Shaffer and its MIT l
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+</details>
+
+<details>
+<summary>Build, tests and automation</summary>
+
+## Build from source
+
+```powershell
+cargo build --release
+cargo test
+```
+
+Requires a current stable Rust toolchain on Windows. The icon in `assets/icon.ico` is embedded as a Windows resource at build time; regenerate it with `python3 assets/make_icon.py` (needs Pillow).
 
 ## Command line for scripts and local AI
 
