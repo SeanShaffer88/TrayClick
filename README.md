@@ -1,5 +1,14 @@
 # TrayClick
 
+Repeat clicks, scrolling, or key presses with a Windows tray tool and a stop shortcut.
+
+Choose the installer or portable ZIP. Check the stop shortcut and try it with a short limit first.
+
+[Downloads](https://github.com/SeanShaffer88/TrayClick/releases)
+
+<details>
+<summary>Full guide and reference</summary>
+
 ## TL;DR
 
 A small Windows tray auto clicker. TrayClick sits in the notification area with no main window. Press the keybind (default **F6**) and it clicks at your cursor at the set interval (default **100 ms**), indefinitely, until you press the keybind again. Right-click the tray icon for a menu with exactly six options: **Pause/Resume**, **Set Keybind**, **Set Interval**, **Start with Windows**, **Credits**, and **Exit**; left-click it to open the settings window. The everyday controls (keybind, interval, mouse button, mode, target, Start/Stop) are on the first settings page; the power features sit on the pages behind it.
@@ -121,3 +130,5 @@ MIT — see [LICENSE](LICENSE).
 Use `trayclick.exe --status --json --silent` to check whether a copy is running in the current Windows session. It does not open the app or start clicking; `running` does not indicate whether clicking is active. Use `--version --json --silent` for the version. `--profile <name>` loads a saved profile in the running copy. Run `--help` for the full command list. For a cleanup preview only, use `trayclick.exe --clean --dry-run --json --silent` while TrayClick is closed.
 
 Output can be captured from a pipe or redirected to a file. Exit code 2 means the command was invalid; code 1 on a status check means Windows could not report whether the app is open. Use one command at a time. `--dry-run` is only accepted with `--clean` or `--uninstall`; it never starts input.
+
+</details>
